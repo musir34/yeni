@@ -273,3 +273,94 @@ def test_sablon_derlenir_ve_adres_sizmaz(posta_db, yorum_db):
                 satir_toplam=len(veri.gonderimler), sayfa=2, sayfa_toplam=3)
         assert "Giden E-postalar" in html and "ayse.yilmaz@gmail.com" not in html and "mehmet@x.com" not in html
         assert "sayfa=3" in html and "tur=hos-geldin" in html and "bas=2026-11-01" in html
+
+
+# ---------------------------------------------------------------- 0.3.0: Neye tıkladı + Sipariş
+def _v030(posta_db, clicks=True):
+    conn = sqlite3.connect(posta_db)
+    for sutun in ("order_name TEXT", "ordered_at TEXT"):
+        conn.execute(f"ALTER TABLE sends ADD COLUMN {sutun}")
+    conn.execute("UPDATE sends SET order_name = '#1502', ordered_at = '2026-11-27T20:30:00Z' WHERE email_hash IN ('h1', 'h2')")
+    conn.execute("UPDATE sends SET order_name = '#1400', ordered_at = '2026-09-02T09:00:00Z' WHERE email_hash = 'h4'")
+    if clicks:
+        conn.execute("CREATE TABLE clicks (id INTEGER PRIMARY KEY, send_id INTEGER, clicked_at TEXT, url TEXT)")
+        conn.executemany("INSERT INTO clicks (send_id, clicked_at, url) VALUES (?,?,?)", [
+            (1, "2026-11-27T14:52:00Z", "https://www.gullushoes.com/collections/botlar"),
+            (1, "2026-11-27T14:50:00Z", "https://www.gullushoes.com/products/779-gullu-shoes-bot"),
+            (1, "2026-11-27T14:53:00Z", "https://www.gullushoes.com/products/779-gullu-shoes-bot"),   # yinelenen
+            (1, "2026-11-27T14:54:00Z", "https://gullushoes.com/"),
+            (1, "2026-11-27T14:55:00Z", "https://www.gullushoes.com/pages/iletisim"),
+            (1, "2026-11-27T14:56:00Z", "https://www.gullushoes.com/cart"),
+            (2, "2026-11-27T01:00:00Z", "http://www.gullushoes.com/products/a"),             # https değil
+            (2, "2026-11-27T01:01:00Z", "https://kotu.example/gullushoes.com"),             # başka alan adı
+            (2, "2026-11-27T01:02:00Z", "https://gullushoes.com@kotu.example/x"),           # kullanıcı adı hilesi
+            (3, "2026-11-20T10:00:00Z", "javascript:alert(1)"),
+            (3, "2026-11-20T10:01:00Z", "https://kotu.example\\@gullushoes.com/x"),         # ters bölü hilesi
+            (3, "2026-11-20T10:02:00Z", ""),
+            (999, "2026-11-20T10:00:00Z", "https://www.gullushoes.com/"),                   # sahipsiz
+        ])
+    conn.commit()
+    conn.close()
+
+
+def test_neye_tikladi_ve_siparis(posta_db, yorum_db):
+    _v030(posta_db)
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)
+    g = {x.tur: x for x in veri.gonderimler if x.sent_at.month == 11 and not x.tur.startswith("yorum-")}
+    h1 = g["hos-geldin"]
+    assert [(t.ad, bool(t.url)) for t in h1.tiklananlar] == [
+        ("779-gullu-shoes-bot", True), ("Koleksiyon: botlar", True), ("Ana sayfa", True)]     # ilk tıklanan önce, farklı, en çok 3
+    assert h1.tiklanan_fazla == 2
+    assert (h1.siparis, h1.siparis_at) == ("#1502", datetime(2026, 11, 27, 20, 30, tzinfo=timezone.utc))
+    assert len(g["yeni-model"].tiklananlar) == 3 and len(g["geri-cagirma"].tiklananlar) == 2
+    assert all(t.url == "" for tur in ("yeni-model", "geri-cagirma") for t in g[tur].tiklananlar)   # güvensizler düz metin
+    assert veri.ozet.siparis_veren == 1                # aynı sipariş iki e-postada bir sayılır; 30 günden eski sayılmaz
+    assert all(not x.tiklananlar and not x.siparis for x in veri.gonderimler if x.tur.startswith("yorum-"))
+
+
+def test_clicks_tablosu_ve_siparis_sutunlari_yokken_calisir(posta_db, yorum_db):
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)                                               # eski şema
+    assert veri.hatalar == () and veri.ozet.siparis_veren == 0
+    assert all(not g.tiklananlar and not g.tiklanan_fazla and not g.siparis and g.siparis_at is None for g in veri.gonderimler)
+    _v030(posta_db, clicks=False)                                                             # sütun var, tablo yok
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)
+    assert veri.hatalar == () and veri.gonderimler[0].siparis == "#1502" and not veri.gonderimler[0].tiklananlar
+
+
+def test_tiklamalar_tek_sorguda(posta_db):
+    from giden_epostalar_service import _posta_oku
+    _v030(posta_db)
+    conn = sqlite3.connect(posta_db)
+    conn.row_factory = sqlite3.Row
+    sorgular = []
+    conn.set_trace_callback(sorgular.append)
+    _posta_oku(conn)
+    conn.close()
+    assert sum("FROM clicks" in s for s in sorgular) == 1 and sum("FROM sends" in s for s in sorgular) == 1
+
+
+def test_sablon_baglanti_yalniz_magaza_alani(posta_db, yorum_db):
+    import re
+    flask = pytest.importorskip("flask")
+    from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
+    from time_utils import fmt_ist
+
+    _v030(posta_db)
+    app = flask.Flask(__name__)
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base.html': '{% block content %}{% endblock %}'}),
+        FileSystemLoader(str(Path(__file__).resolve().parents[1] / 'templates'))])
+    app.jinja_env.filters['ist'] = fmt_ist
+    app.add_url_rule('/', endpoint='home.home', view_func=lambda: 'home')
+    app.add_url_rule('/giden-epostalar', endpoint='giden_epostalar_bp.giden_epostalar_page', view_func=lambda: '')
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)
+    with app.test_request_context('/giden-epostalar'):
+        html = flask.render_template(
+            'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+            tur=None, bas=None, bit=None, hatali_kaynaklar=[], satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
+    hedefler = [h for h in re.findall(r'href="([^"]+)"', html) if not h.startswith("/")]
+    assert len(hedefler) == 3 and all(h.startswith(("https://www.gullushoes.com/", "https://gullushoes.com/")) for h in hedefler)
+    assert "Koleksiyon: botlar" in html and "+2" in html and "#1502" in html
+    assert fmt_ist(datetime(2026, 11, 27, 20, 30, tzinfo=timezone.utc)) in html
+    assert "e-postadan sonraki 7 günde" in html and "E-postadan sonra sipariş veren" in html
+    assert "kotu.example" in html and "javascript:alert(1)" in html                           # düz metin olarak görünür

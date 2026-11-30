@@ -23,4 +23,15 @@ Neden: Komutan mağazanın müşterilere gönderdiği bütün e-postaları panel
 - Abonelikten çıkan = suppressions.reason `unsubscribe_link` + `one_click` (eski `unsubscribe` de sayılır).
 - Test: tests/test_giden_epostalar.py (`python -m pytest tests/test_giden_epostalar.py --noconftest -q`),
   14 test; 2026-11-27'de gelen_yorumlar + sayfa_yetki testleriyle birlikte 35 geçti.
+- 2026-11-30 (Komutan: "iki sütunu da ekle"; ilk hâli commit dbf703c, bu ek yerelde, commit yok):
+  listeye "Neye tıkladı" + "Sipariş" sütunları, özet kartına "E-postadan sonra sipariş veren".
+  - Neye tıkladı: Güllü Posta `clicks` (send_id, url, clicked_at) TEK sorguda okunur (`_tiklananlar`),
+    gönderim başına farklı url, ilk tıklanan önce, en çok 3 + "+N". Kısa ad: /products/<ad> → ad,
+    /collections/<ad> → "Koleksiyon: <ad>", kök → "Ana sayfa". Bağlantı YALNIZ https + gullushoes.com
+    (ve alt alanları), ters bölü/boşluk içeren reddedilir; başkası düz metin (`_tiklanan`).
+  - Sipariş: sends.order_name + ordered_at (İstanbul); panel hesaplamaz, Güllü Posta yazar. Başlıkta
+    "e-postadan sonraki 7 günde" (kanıt değil, yardım kutusunda yazıyor).
+  - Kart sayısı: son 30 günde giden e-postalardaki FARKLI sipariş no (aynı sipariş iki e-postada bir sayılır).
+  - Güllü Yorum satırlarında iki sütun da "—". clicks tablosu / sütunlar yoksa eskisi gibi çalışır.
+  - Test: 18 test (gelen_yorumlar ile 30 geçti).
 - Deploy: tablo/migration yok; git pull + restart yeter. Yol farklıysa .env'e GULLU_POSTA_DB.

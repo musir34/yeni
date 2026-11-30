@@ -6,6 +6,7 @@
 #  - Yalnız okuma: bağlantı mode=ro, her çağrıda aç-kapat; hiçbir tabloya yazılmaz, e-posta gönderilmez.
 #  - Kaynaklar bağımsız: biri yoksa/kilitliyse diğeri gösterilir, sorun `hatalar`a yazılır (ekran çökmez).
 #  - Tablo yoksa boş, sütun yoksa NULL okunur (Güllü Posta 0.2.0 sütunları henüz gelmemiş olabilir).
+#  - 0.3.0: sends.order_name/ordered_at + clicks tablosu; yoksa iki sütun '—' kalır. Tıklamalar tek sorguda.
 #  - Kişisel veri: adres varsayılan olarak maskeli çıkar; tam adres yalnız oku(yonetici=True) ile döner.
 #    job_runs ayrıntısındaki adres benzeri metin herkese maskelenir.
 # Flask/DB bağımlılığı yok → saf testlenebilir (tests/test_giden_epostalar.py).
@@ -17,6 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import unquote, urlsplit
 
 import gelen_yorumlar_service as yorum_servis
 from gelen_yorumlar_service import GelenYorumHata, _baglan, _yuzde, email_maskele, utc_parse
@@ -50,6 +52,15 @@ SON_IS_SINIRI = 20
 DENEME_SONEKI = "(deneme)"
 _ADRES_DESENI = re.compile(r"[\w.+-]+@[\w.-]+")
 _EN_ESKI = datetime.min.replace(tzinfo=timezone.utc)
+TIKLANAN_SINIRI = 3              # satırda gösterilen farklı bağlantı; fazlası "+N"
+MAGAZA_ALANI = "gullushoes.com"  # yalnız https + bu alan adı (ve alt alanları) bağlantı yapılır
+_GUVENLI_URL = re.compile(r"[!-\[\]-~]+")   # boşluk, denetim karakteri, ters bölü yok
+
+
+@dataclass(frozen=True)
+class Tiklanan:
+    ad: str                    # okunur kısa ad; bağlantı yapılamıyorsa adresin kendisi (düz metin)
+    url: str                   # yalnız https + mağaza alan adıysa dolu, değilse ''
 
 
 @dataclass(frozen=True)
@@ -61,6 +72,10 @@ class Gonderim:
     gitti: bool                # delivered = 1
     tikladi_at: datetime | None
     tiklama: int = 0
+    tiklananlar: tuple[Tiklanan, ...] = ()   # farklı bağlantılar, ilk tıklanan önce, en çok TIKLANAN_SINIRI
+    tiklanan_fazla: int = 0                  # gösterilmeyen farklı bağlantı sayısı
+    siparis: str = ""                        # e-postadan sonraki 7 günde verilen sipariş no (Güllü Posta yazar)
+    siparis_at: datetime | None = None
 
     @property
     def tur_etiketi(self) -> str:
@@ -105,6 +120,7 @@ class Ozet:
     yarida_kalan: int = 0                           # son dönemde delivered = 0
     reddedilen: int = 0                             # suppressions hard_bounce (tümü)
     cikan: int = 0                                  # suppressions unsubscribe (tümü)
+    siparis_veren: int = 0                          # son dönemde gidenlerden sonraki 7 günde sipariş (farklı sipariş no)
 
     @property
     def bugun_toplam(self) -> int:
@@ -184,9 +200,40 @@ def _kime(tam, maskeli: str, yonetici: bool) -> str:
     return tam if (yonetici and tam) else (maskeli or email_maskele(tam))
 
 
+def _tiklanan(url: str) -> Tiklanan:
+    """Kısa ad: /products/<ad> → ad, /collections/<ad> → 'Koleksiyon: <ad>', kök → 'Ana sayfa'.
+    Bağlantı yalnız https + mağaza alan adında; başka her şey düz metin (url='')."""
+    try:
+        parca = urlsplit(url)
+        alan = (parca.hostname or "").lower()
+    except ValueError:
+        return Tiklanan(url, "")
+    guvenli = (parca.scheme == "https" and bool(_GUVENLI_URL.fullmatch(url))
+               and (alan == MAGAZA_ALANI or alan.endswith("." + MAGAZA_ALANI)))
+    if not guvenli:
+        return Tiklanan(url, "")
+    yol = [p for p in parca.path.split("/") if p]
+    if not yol:
+        return Tiklanan("Ana sayfa", url)
+    ad = unquote(yol[-1])
+    return Tiklanan(f"Koleksiyon: {ad}" if len(yol) >= 2 and yol[-2] == "collections" else ad, url)
+
+
+def _tiklananlar(conn: sqlite3.Connection) -> dict:
+    """clicks tablosu TEK sorguda → {send_id: [farklı url, ilk tıklanan önce]}; tablo yoksa {}."""
+    sonuc: dict = {}
+    for r in sorted(_sec(conn, "clicks", ("send_id", "url", "clicked_at")), key=lambda r: _metin(r["clicked_at"])):
+        url = _metin(r["url"]).strip()
+        liste = sonuc.setdefault(r["send_id"], [])
+        if url and url not in liste:
+            liste.append(url)
+    return sonuc
+
+
 # ──────────────────────────── Okuma ────────────────────────────
 
 def _posta_oku(conn: sqlite3.Connection, yonetici: bool = False) -> tuple[list[Gonderim], list[Engel], list[Is], list[Duyuru]]:
+    tiklanan = _tiklananlar(conn)
     gonderimler = [
         Gonderim(
             sent_at=utc_parse(r["sent_at"]),
@@ -196,8 +243,12 @@ def _posta_oku(conn: sqlite3.Connection, yonetici: bool = False) -> tuple[list[G
             gitti=_tam(r["delivered"]) == 1,
             tikladi_at=utc_parse(r["first_clicked_at"]),
             tiklama=_tam(r["click_count"]),
+            tiklananlar=tuple(_tiklanan(u) for u in tiklanan.get(r["id"], ())[:TIKLANAN_SINIRI]),
+            tiklanan_fazla=max(0, len(tiklanan.get(r["id"], ())) - TIKLANAN_SINIRI),
+            siparis=_metin(r["order_name"]).strip(),
+            siparis_at=utc_parse(r["ordered_at"]),
         )
-        for r in _sec(conn, "sends", ("kind", "ref", "sent_at", "delivered", "email", "email_masked", "first_clicked_at", "click_count"))
+        for r in _sec(conn, "sends", ("id", "order_name", "ordered_at", "kind", "ref", "sent_at", "delivered", "email", "email_masked", "first_clicked_at", "click_count"))
     ]
     engeller = [Engel(utc_parse(r["created_at"]), _metin(r["reason"]))
                 for r in _sec(conn, "suppressions", ("created_at", "reason"))]
@@ -249,6 +300,7 @@ def _ozetle(gonderimler: list[Gonderim], engeller: list[Engel], simdi: datetime)
     bugun = {t: 0 for t in TURLER}
     son_donem = {t: 0 for t in TURLER}
     tiklayan = yarida = 0
+    siparisler = set()
     for g in gonderimler:
         if not g.sent_at or g.sent_at < esik:
             continue
@@ -257,9 +309,11 @@ def _ozetle(gonderimler: list[Gonderim], engeller: list[Engel], simdi: datetime)
             continue
         son_donem[g.tur] = son_donem.get(g.tur, 0) + 1
         tiklayan += g.tikladi_at is not None
+        if g.siparis:
+            siparisler.add(g.siparis)
         if to_ist(g.sent_at).date() == bugun_gun:
             bugun[g.tur] = bugun.get(g.tur, 0) + 1
-    return Ozet(bugun=bugun, son_donem=son_donem, tiklayan=tiklayan, yarida_kalan=yarida,
+    return Ozet(bugun=bugun, son_donem=son_donem, tiklayan=tiklayan, yarida_kalan=yarida, siparis_veren=len(siparisler),
                 reddedilen=sum(e.neden == ENGEL_HARD_BOUNCE for e in engeller),
                 cikan=sum(e.neden in ENGEL_CIKISLAR for e in engeller))
 
