@@ -54,7 +54,7 @@ SON_IS_SINIRI = 20
 DENEME_SONEKI = "(deneme)"
 _ADRES_DESENI = re.compile(r"[\w.+-]+@[\w.-]+")
 _EN_ESKI = datetime.min.replace(tzinfo=timezone.utc)
-GUNLUK_GUN = 30                  # "Günlük kayıt" dönemi; "daha eski" bu kadar gün geriye gider
+AYLAR = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
 TIKLANAN_SINIRI = 3             # satırda gösterilen farklı bağlantı; fazlası "+N"
 MAGAZA_ALANI = "gullushoes.com"  # yalnız https + bu alan adı (ve alt alanları) bağlantı yapılır
 _GUVENLI_URL = re.compile(r"[!-\[\]-~]+")   # boşluk, denetim karakteri, ters bölü yok
@@ -151,21 +151,31 @@ class Ozet:
 
 
 @dataclass(frozen=True)
-class GunSatir:
-    gun: date | None                                   # None = dönem toplamı satırı
-    hucreler: tuple[tuple[int, int, int] | None, ...]  # tür sırasıyla (gitti, açıldı, tıkladı); gönderim yoksa None
-    toplam: tuple[int, int, int]
+class TurSatir:
+    tur: str | None                     # None = Toplam satırı
+    gun: tuple[int, int, int]           # seçilen gün: (gitti, açıldı, tıkladı)
+    donem: tuple[int, int, int]         # son OZET_GUN gün: (gitti, açıldı, tıkladı)
 
 
 @dataclass(frozen=True)
-class Gunluk:
-    turler: tuple[str, ...]
-    satirlar: tuple[GunSatir, ...]      # yalnız gönderim olan günler, en yeni üstte
-    toplam: GunSatir
-    bas: date
-    bit: date
-    sayfa: int                          # 0 = son GUNLUK_GUN gün, 1 = ondan önceki GUNLUK_GUN gün…
-    eski_var: bool                      # bu dönemden eski gönderim var mı ("daha eski" düğmesi)
+class TurTablosu:
+    gun: date                           # seçilen İstanbul günü (geçersiz/gelecek tarih → bugün)
+    bugun: date
+    satirlar: tuple[TurSatir, ...]      # 7 tür sabit sırada, ardından bilinmeyen türler
+    toplam: TurSatir
+
+    @property
+    def gun_basligi(self) -> str:
+        return "Bugün" if self.gun == self.bugun else f"{self.gun.day} {AYLAR[self.gun.month - 1]} {self.gun.year}"
+
+    @property
+    def onceki(self) -> date:
+        return self.gun - timedelta(days=1)
+
+    @property
+    def sonraki(self) -> date | None:
+        """Bugünden ileri gidilmez."""
+        return self.gun + timedelta(days=1) if self.gun < self.bugun else None
 
 
 @dataclass(frozen=True)
@@ -380,36 +390,27 @@ def oku(posta_db: str | None = None, yorum_db: str | None = None, simdi: datetim
     )
 
 
-def gunluk(gonderimler, sayfa: int = 0, simdi: datetime | None = None) -> Gunluk:
-    """Gün × tür tablosu (gitti / açıldı / tıkladı), İstanbul günü, yalnız delivered=1.
-    Zaten okunmuş satırlardan tek geçişte toplanır: ek sorgu yok, panel hiçbir yere yazmaz."""
-    bit = to_ist(simdi or datetime.now(timezone.utc)).date() - timedelta(days=GUNLUK_GUN * sayfa)
-    bas = bit - timedelta(days=GUNLUK_GUN - 1)
-    sayac: dict = {}
-    eski_var = False
+def tur_tablosu(gonderimler, gun: date | None = None, simdi: datetime | None = None) -> TurTablosu:
+    """Tür başına (gitti, açıldı, tıkladı): seçilen İstanbul günü + son OZET_GUN gün (özet kartlarıyla aynı eşik).
+    Yalnız delivered=1. Zaten okunmuş satırlardan tek geçişte toplanır: ek sorgu yok, panel hiçbir yere yazmaz."""
+    simdi = simdi or datetime.now(timezone.utc)
+    bugun = to_ist(simdi).date()
+    if gun is None or gun > bugun:
+        gun = bugun
+    esik = simdi - timedelta(days=OZET_GUN)
+    sayac = {t: ([0, 0, 0], [0, 0, 0]) for t in TURLER}     # tür → (gün, dönem)
     for g in gonderimler:
         if not g.sent_at or not g.gitti:
             continue
-        gun = to_ist(g.sent_at).date()
-        if gun < bas:
-            eski_var = True
-        elif gun <= bit:
-            h = sayac.setdefault((gun, g.tur), [0, 0, 0])
-            h[0] += 1
-            h[1] += g.acildi
-            h[2] += g.tikladi_at is not None
-    turler = tuple(TURLER) + tuple(sorted({t for _, t in sayac} - set(TURLER)))
-
-    def topla(hucreler) -> tuple[int, int, int]:
-        return tuple(sum(h[i] for h in hucreler if h) for i in range(3))
-
-    satirlar = []
-    for gun in sorted({g for g, _ in sayac}, reverse=True):
-        hucreler = tuple(tuple(sayac[(gun, t)]) if (gun, t) in sayac else None for t in turler)
-        satirlar.append(GunSatir(gun, hucreler, topla(hucreler)))
-    donem = tuple(topla(sutun) if any(sutun) else None
-                  for sutun in ([s.hucreler[i] for s in satirlar] for i in range(len(turler))))
-    return Gunluk(turler, tuple(satirlar), GunSatir(None, donem, topla(donem)), bas, bit, sayfa, eski_var)
+        for hucre, icinde in zip(sayac.setdefault(g.tur, ([0, 0, 0], [0, 0, 0])),
+                                 (to_ist(g.sent_at).date() == gun, g.sent_at >= esik)):
+            if icinde:
+                hucre[0] += 1
+                hucre[1] += g.acildi
+                hucre[2] += g.tikladi_at is not None
+    satirlar = tuple(TurSatir(t, tuple(s[0]), tuple(s[1])) for t, s in sayac.items() if t in TURLER or any(s[0] + s[1]))
+    toplam = TurSatir(None, *(tuple(sum(getattr(s, alan)[i] for s in satirlar) for i in range(3)) for alan in ("gun", "donem")))
+    return TurTablosu(gun, bugun, satirlar, toplam)
 
 
 def suz(gonderimler, tur: str | None = None, bas: date | None = None, bit: date | None = None) -> list[Gonderim]:

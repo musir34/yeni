@@ -11,6 +11,8 @@
   .ge-table-wrap { overflow-x: auto; }
   .ge-bos { color: #adb5bd; }
   .ge-soluk { opacity: .55; }
+  .ge-table .ge-grup { border-left: 2px solid #dee2e6; }
+  .ge-gun .form-control { width: auto; }
   .ge-mobil-bilgi { font-size: .75rem; color: #6c757d; font-weight: 400; line-height: 1.4; margin-top: .15rem; }
   .ge-suzgec .form-control, .ge-suzgec .form-select { width: auto; }
   /* Telefon: tablo satır kırsın (mobile.css nowrap sayfayı taşırıyor); ikincil sütunlar tarih altına iner */
@@ -28,7 +30,8 @@
 {% endblock %}
 {% block content %}
 {% set ortak = {'tur': tur, 'bas': bas.isoformat() if bas else None, 'bit': bit.isoformat() if bit else None,
-                'gunluk': (gunluk.sayfa or None) if gunluk else None} %}
+                'gun': tablo.gun.isoformat() if tablo.gun != tablo.bugun else None} %}
+{% macro sayi(n, ek='') %}<td class="text-end {{ ek }}">{% if n %}{{ n }}{% else %}<span class="ge-bos">0</span>{% endif %}</td>{% endmacro %}
 <div class="ge-sayfa">
 <div class="d-flex align-items-center mb-4 flex-wrap gap-2">
   <a href="{{ url_for('home.home') }}" class="btn btn-outline-secondary btn-sm me-3"><i class="fas fa-home"></i> Anasayfa</a>
@@ -46,7 +49,7 @@
     <ol class="mb-0 mt-2">
       <li>Üstteki kutular bugün ve son 30 günde kaç e-posta gittiğini, kaç kişinin bağlantıya tıkladığını gösterir.</li>
       <li>Listede her e-postanın ne zaman, hangi türde, kime gittiğini ve tıklanıp tıklanmadığını görürsünüz. Adresin tamamını yalnız yöneticiler görür; diğer kullanıcılara yarı kapalı gösterilir.</li>
-      <li>"Günlük Kayıt" her gün hangi türden kaç e-posta gittiğini, kaçının açıldığını ve kaçında bağlantıya tıklandığını gösterir (örnek: 30 / 12 / 4). Önceki günler için "Daha eski" düğmesini kullanın.</li>
+      <li>"Tür Bazında Gönderim" tablosu seçtiğiniz gün ve son 30 gün için her türden kaç e-posta gittiğini, kaçının açıldığını ve kaçında bağlantıya tıklandığını gösterir. Günü değiştirmek için okları ya da tarih kutusunu kullanın.</li>
       <li>"Açıldı" yaklaşık bir bilgidir: bazı posta programları açılışı bildirmez, bazıları kendiliğinden bildirir.</li>
       <li>"Neye tıkladı" müşterinin e-postada açtığı sayfaları gösterir. "Sipariş" müşteri e-postadan sonraki 7 günde sipariş verdiyse sipariş numarasını gösterir; siparişin e-posta sayesinde geldiği anlamına gelmez.</li>
       <li>Belirli bir türü ya da tarih aralığını görmek için listenin üstündeki süzgeci kullanın.</li>
@@ -114,52 +117,49 @@
   </div>
 </div>
 
-{% if gunluk %}
-<div class="card ge-card" id="gunluk">
+<div class="card ge-card" id="tur-bazinda">
   <div class="card-header fw-bold d-flex align-items-center justify-content-between flex-wrap gap-2">
-    <span>🗓️ Günlük Kayıt <span class="text-muted fw-normal">{{ gunluk.bas.strftime('%d.%m.%Y') }} – {{ gunluk.bit.strftime('%d.%m.%Y') }} · gitti / açıldı / tıkladı</span></span>
-    <span class="d-flex gap-2">
-      {% if gunluk.sayfa %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa, tur=tur, bas=ortak.bas, bit=ortak.bit, gunluk=(gunluk.sayfa - 1) or None, _anchor='gunluk') }}">&laquo; Daha yeni</a>{% endif %}
-      {% if gunluk.eski_var %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa, tur=tur, bas=ortak.bas, bit=ortak.bit, gunluk=gunluk.sayfa + 1, _anchor='gunluk') }}">Daha eski &raquo;</a>{% endif %}
-    </span>
+    <span>📊 Tür Bazında Gönderim</span>
+    <form method="get" action="{{ url_for('giden_epostalar_bp.giden_epostalar_page', _anchor='tur-bazinda') }}" class="d-flex align-items-center gap-2 ge-gun">
+      {% for ad in ('tur', 'bas', 'bit') %}{% if ortak[ad] %}<input type="hidden" name="{{ ad }}" value="{{ ortak[ad] }}">{% endif %}{% endfor %}
+      {% if sayfa > 1 %}<input type="hidden" name="sayfa" value="{{ sayfa }}">{% endif %}
+      <a class="btn btn-outline-secondary btn-sm" title="Önceki gün" aria-label="Önceki gün" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa, tur=tur, bas=ortak.bas, bit=ortak.bit, gun=tablo.onceki.isoformat(), _anchor='tur-bazinda') }}"><i class="fas fa-chevron-left" aria-hidden="true"></i></a>
+      <input type="date" name="gun" value="{{ tablo.gun.isoformat() }}" max="{{ tablo.bugun.isoformat() }}" class="form-control form-control-sm" aria-label="Gün" onchange="this.form.submit()">
+      {% if tablo.sonraki %}
+      <a class="btn btn-outline-secondary btn-sm" title="Sonraki gün" aria-label="Sonraki gün" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa, tur=tur, bas=ortak.bas, bit=ortak.bit, gun=tablo.sonraki.isoformat() if tablo.sonraki != tablo.bugun else None, _anchor='tur-bazinda') }}"><i class="fas fa-chevron-right" aria-hidden="true"></i></a>
+      <a class="small fw-normal" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa, tur=tur, bas=ortak.bas, bit=ortak.bit, _anchor='tur-bazinda') }}">Bugün</a>
+      {% else %}
+      <button type="button" class="btn btn-outline-secondary btn-sm" title="Sonraki gün" aria-label="Sonraki gün" disabled><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+      {% endif %}
+    </form>
   </div>
   <div class="card-body p-0 ge-table-wrap">
     <table class="table table-hover ge-table mb-0">
       <thead class="table-light">
-        <tr><th>Gün</th>{% for kod in gunluk.turler %}<th class="text-end">{{ turler.get(kod, kod) }}</th>{% endfor %}<th class="text-end">Toplam</th></tr>
+        <tr>
+          <th rowspan="2">Tür</th>
+          <th colspan="3" class="text-center ge-grup">{{ tablo.gun_basligi }}</th>
+          <th colspan="3" class="text-center ge-grup">Son 30 gün</th>
+        </tr>
+        <tr>
+          {% for _ in range(2) %}
+          <th class="text-end ge-grup">Gitti</th>
+          <th class="text-end" title="Açılma e-postadaki görünmez görselle ölçülür; yaklaşık bir sayıdır. Tıklayan açmış sayılır.">Açıldı</th>
+          <th class="text-end">Tıkladı</th>
+          {% endfor %}
+        </tr>
       </thead>
       <tbody>
-        {% for g in [gunluk.toplam] + gunluk.satirlar|list %}
-        <tr class="{{ 'fw-bold table-light' if not g.gun }}">
-          <td>{{ g.gun.strftime('%d.%m.%Y') if g.gun else 'Dönem toplamı' }}</td>
-          {% for h in g.hucreler %}<td class="text-end">{% if h %}{{ h[0] }} / {{ h[1] }} / {{ h[2] }}{% else %}<span class="ge-bos">—</span>{% endif %}</td>{% endfor %}
-          <td class="text-end">{{ g.toplam[0] }} / {{ g.toplam[1] }} / {{ g.toplam[2] }}</td>
+        {% for s in tablo.satirlar|list + [tablo.toplam] %}
+        <tr class="{{ 'fw-bold table-light' if not s.tur }}">
+          <td>{{ turler.get(s.tur, s.tur) if s.tur else 'Toplam' }}</td>
+          {% for h in (s.gun, s.donem) %}{{ sayi(h[0], 'ge-grup') }}{{ sayi(h[1]) }}{{ sayi(h[2]) }}{% endfor %}
         </tr>
         {% endfor %}
-        {% if not gunluk.satirlar %}
-        <tr><td colspan="{{ gunluk.turler|length + 2 }}" class="text-center text-muted py-3">{% if hatali_kaynaklar|length == 2 %}Veri yok{% else %}Bu dönemde gönderim yok{% endif %}</td></tr>
-        {% endif %}
       </tbody>
     </table>
   </div>
-  <div class="card-footer text-muted small">Her hücre: o gün giden / açan / tıklayan e-posta sayısı. Yalnız ulaşan e-postalar sayılır. Açılma yaklaşık bir sayıdır.</div>
-</div>
-{% endif %}
-
-<div class="card ge-card">
-  <div class="card-header fw-bold">📊 Tür Bazında Gönderim</div>
-  <div class="card-body p-0 ge-table-wrap">
-    <table class="table ge-table mb-0">
-      <thead class="table-light"><tr><th>Tür</th><th class="text-end">Bugün</th><th class="text-end">Son 30 gün</th></tr></thead>
-      <tbody>
-        {% for kod in ozet.son_donem %}
-        <tr><td>{{ turler.get(kod, kod) }}</td><td class="text-end">{{ ozet.bugun.get(kod, 0) }}</td><td class="text-end">{{ ozet.son_donem[kod] }}</td></tr>
-        {% else %}
-        <tr><td colspan="3" class="text-center text-muted py-3">Veri yok</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <div class="card-footer text-muted small">Açılma yaklaşık bir sayıdır. Yalnız ulaşan e-postalar sayılır.</div>
 </div>
 
 <div class="card ge-card">
@@ -172,7 +172,7 @@
       </select>
       <input type="date" name="bas" value="{{ bas.isoformat() if bas }}" class="form-control form-control-sm" aria-label="Başlangıç tarihi">
       <input type="date" name="bit" value="{{ bit.isoformat() if bit }}" class="form-control form-control-sm" aria-label="Bitiş tarihi">
-      {% if ortak.gunluk %}<input type="hidden" name="gunluk" value="{{ ortak.gunluk }}">{% endif %}
+      {% if ortak.gun %}<input type="hidden" name="gun" value="{{ ortak.gun }}">{% endif %}
       <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-filter me-1"></i>Süz</button>
       {% if tur or bas or bit %}<a href="{{ url_for('giden_epostalar_bp.giden_epostalar_page') }}" class="btn btn-outline-secondary btn-sm">Temizle</a>{% endif %}
     </form>

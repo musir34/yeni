@@ -46,4 +46,13 @@ Neden: Komutan mağazanın müşterilere gönderdiği bütün e-postaları panel
     İstanbul günü, yalnız delivered=1; yalnız gönderim olan günler satır olur. `?gunluk=N` 30'ar gün geriye
     (üst sınır 120), "Daha eski" yalnız daha eski gönderim varsa görünür.
   - Test: 22 test (gelen_yorumlar ile 34 geçti).
+- 2026-11-30 akşam (Komutan canlıda gördü, 5f2e1e8 yayında: Günlük Kayıt için "çok karışık olmuş istemiyorum
+  bunu", Tür Bazında Gönderim için "buraya eklensinler daha kompakt kolay anlaşılır"; yerelde, commit yok):
+  - Gün × tür ızgarası ("30 / 12 / 4" hücreleri), `gunluk()`, `?gunluk=N` ve "Daha eski" KALDIRILDI.
+  - Yerine `tur_tablosu(gonderimler, gun, simdi)`: tür başına (gitti, açıldı, tıkladı) seçilen İstanbul günü +
+    son 30 gün; hücrede tek sayı, sıfır soluk "0", altta kalın Toplam. Son 30 gün özet kartlarıyla aynı eşik
+    (şimdi − 30 gün), seçilen günden bağımsız. Bilinmeyen tür 7 türün altına satır olur.
+  - Gün seçici kart başlığında: ‹ tarih › + "Bugün"; `?gun=YYYY-MM-DD`, geçersiz/gelecek tarih bugün sayılır,
+    bugünde › düğmesi kapalı. tur/bas/bit/sayfa korunur, sayfa `#tur-bazinda`ya döner. 30 günden eski gün de seçilebilir.
+  - Test: 22 test (gelen_yorumlar ile 34 geçti).
 - Deploy: tablo/migration yok; git pull + restart yeter. Yol farklıysa .env'e GULLU_POSTA_DB.

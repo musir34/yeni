@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from giden_epostalar_service import TURLER, oku, suz  # noqa: E402
+from giden_epostalar_service import TURLER, oku, suz, tur_tablosu  # noqa: E402
 
 SIMDI = datetime(2026, 11, 27, 15, 0, tzinfo=timezone.utc)   # İstanbul 18:00
 
@@ -189,6 +189,7 @@ def test_sablon_yonetici_tam_digeri_maskeli(posta_db, yorum_db):
         with app.test_request_context('/giden-epostalar'):
             return flask.render_template(
                 'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+                tablo=tur_tablosu(veri.gonderimler, simdi=SIMDI),
                 tur=None, bas=None, bit=None, hatali_kaynaklar=[], satir_toplam=len(veri.gonderimler),
                 sayfa=1, sayfa_toplam=1)
 
@@ -269,6 +270,7 @@ def test_sablon_derlenir_ve_adres_sizmaz(posta_db, yorum_db):
         with app.test_request_context('/giden-epostalar'):
             html = flask.render_template(
                 'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+                tablo=tur_tablosu(veri.gonderimler, simdi=SIMDI),
                 tur='hos-geldin', bas=date(2026, 11, 1), bit=None, hatali_kaynaklar=[k for k, _ in veri.hatalar],
                 satir_toplam=len(veri.gonderimler), sayfa=2, sayfa_toplam=3)
         assert "Giden E-postalar" in html and "ayse.yilmaz@gmail.com" not in html and "mehmet@x.com" not in html
@@ -341,34 +343,41 @@ def test_acildi_damga_ya_da_tiklama(posta_db, yorum_db):
     assert veri.ozet.acan == 5 and veri.ozet.acma_yuzde == 83 and veri.ozet.tiklayan == 3
 
 
-def test_gunluk_kayit(posta_db, yorum_db):
-    from giden_epostalar_service import gunluk
+def test_tur_tablosu(posta_db, yorum_db):
+    from giden_epostalar_service import Gonderim
+    g = oku(posta_db, yorum_db, simdi=SIMDI).gonderimler
+    t = tur_tablosu(g, simdi=SIMDI)                            # açılma sütunları yok: yalnız tıklayan açmış sayılır
+    assert t.toplam.gun == (2, 0, 0) and t.toplam.donem == (6, 2, 2)
     _acilma(posta_db, yorum_db)
     g = oku(posta_db, yorum_db, simdi=SIMDI).gonderimler
-    k = gunluk(g, simdi=SIMDI)
-    assert k.turler == tuple(TURLER) and (k.bas, k.bit) == (date(2026, 10, 29), date(2026, 11, 27)) and k.eski_var
-    assert [s.gun for s in k.satirlar] == [date(2026, 11, 27), date(2026, 11, 24), date(2026, 11, 23), date(2026, 11, 21), date(2026, 11, 20)]
-    sutun = {t: i for i, t in enumerate(k.turler)}
-    bugun = k.satirlar[0]                                      # UTC dün 22:30 → İstanbul bugün; yarıda kalan istek sayılmaz
-    assert bugun.hucreler[sutun["hos-geldin"]] == (1, 1, 0) and bugun.hucreler[sutun["yeni-model"]] == (1, 1, 1)
-    assert bugun.hucreler[sutun["yorum-istegi"]] is None and bugun.toplam == (2, 2, 1)
-    assert k.satirlar[-1].hucreler[sutun["geri-cagirma"]] is None                      # delivered = 0 sayılmaz
-    assert k.toplam.gun is None and k.toplam.toplam == (6, 5, 3)
-    assert k.toplam.hucreler[sutun["yorum-hatirlatma"]] == (2, 2, 1) and k.toplam.hucreler[sutun["sepet-hatirlatma"]] is None
-    eski = gunluk(g, sayfa=2, simdi=SIMDI)                     # 30'ar gün geriye: 30 Ağu – 28 Eyl
-    assert (eski.bas, eski.bit) == (date(2026, 8, 30), date(2026, 9, 28))
-    assert [s.gun for s in eski.satirlar] == [date(2026, 9, 1)] and not eski.eski_var and eski.toplam.toplam == (1, 0, 0)
-    bos = gunluk((), simdi=SIMDI)
-    assert bos.satirlar == () and bos.toplam.toplam == (0, 0, 0) and not bos.eski_var
+    t = tur_tablosu(g, simdi=SIMDI)
+    assert [s.tur for s in t.satirlar] == list(TURLER) and t.gun == t.bugun == date(2026, 11, 27)
+    assert t.gun_basligi == "Bugün" and t.sonraki is None and t.onceki == date(2026, 11, 26)
+    satir = {s.tur: s for s in t.satirlar}
+    # UTC dün 22:30 → İstanbul bugün; yarıda kalan istek ve delivered=0 sayılmaz
+    assert satir["hos-geldin"].gun == (1, 1, 0) and satir["yeni-model"].gun == (1, 1, 1)
+    assert satir["yorum-istegi"].gun == (0, 0, 0) and satir["geri-cagirma"].donem == (0, 0, 0)
+    assert satir["hos-geldin"].donem == (1, 1, 0)              # 30 günden eski (1 Eylül) dönemde yok
+    assert satir["yorum-istegi"].donem == (2, 1, 1) and satir["yorum-hatirlatma"].donem == (2, 2, 1)
+    assert t.toplam.tur is None and t.toplam.gun == (2, 2, 1) and t.toplam.donem == (6, 5, 3)
+    assert t.toplam.donem[0] == oku(posta_db, yorum_db, simdi=SIMDI).ozet.son_donem_toplam   # özet kartıyla aynı
+    eski = tur_tablosu(g, gun=date(2026, 11, 24), simdi=SIMDI)
+    assert eski.gun_basligi == "24 Kasım 2026" and eski.sonraki == date(2026, 11, 25)
+    assert eski.toplam.gun == (1, 1, 1) and eski.toplam.donem == (6, 5, 3)                    # dönem seçilen günden bağımsız
+    assert tur_tablosu(g, gun=date(2026, 9, 1), simdi=SIMDI).toplam.gun == (1, 0, 0)          # 30 günden eski gün de seçilir
+    for gun in (None, date(2026, 11, 28), date(2030, 1, 1)):   # geçersiz (rota None verir) ve gelecek → bugün
+        assert tur_tablosu(g, gun=gun, simdi=SIMDI).gun == date(2026, 11, 27)
+    bos = tur_tablosu((), simdi=SIMDI)
+    assert len(bos.satirlar) == 7 and bos.toplam.gun == bos.toplam.donem == (0, 0, 0)
+    bilinmeyen = tur_tablosu([Gonderim(SIMDI, "yepyeni-tur", "", "", True, None)], simdi=SIMDI)
+    assert bilinmeyen.satirlar[-1].tur == "yepyeni-tur" and bilinmeyen.toplam.gun == (1, 0, 0)
 
 
-def test_sablon_gunluk_ve_acildi(posta_db, yorum_db):
+def test_sablon_tur_tablosu(posta_db, yorum_db):
     flask = pytest.importorskip("flask")
     from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
-    from giden_epostalar_service import gunluk
     from time_utils import fmt_ist
 
-    _acilma(posta_db, yorum_db)
     app = flask.Flask(__name__)
     app.jinja_loader = ChoiceLoader([
         DictLoader({'base.html': '{% block content %}{% endblock %}'}),
@@ -376,23 +385,25 @@ def test_sablon_gunluk_ve_acildi(posta_db, yorum_db):
     app.jinja_env.filters['ist'] = fmt_ist
     app.add_url_rule('/', endpoint='home.home', view_func=lambda: 'home')
     app.add_url_rule('/giden-epostalar', endpoint='giden_epostalar_bp.giden_epostalar_page', view_func=lambda: '')
-    for veri, sayfa in ((oku(posta_db, yorum_db, simdi=SIMDI), 1), (oku("yok-1", "yok-2", simdi=SIMDI), 0)):
+
+    def bas(veri, gun=None, tur=None):
         with app.test_request_context('/giden-epostalar'):
-            html = flask.render_template(
-                'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
-                tur=None, bas=None, bit=None, hatali_kaynaklar=[k for k, _ in veri.hatalar],
-                gunluk=gunluk(veri.gonderimler, sayfa=sayfa, simdi=SIMDI),
-                satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
-        assert "Günlük Kayıt" in html and "Dönem toplamı" in html and "yaklaşık" in html and "Açan" in html
-    assert "Veri yok" in html and "Daha eski &raquo;" not in html and "Daha yeni" not in html   # iki kaynak da yok
-    with app.test_request_context('/giden-epostalar'):
-        veri = oku(posta_db, yorum_db, simdi=SIMDI)
-        html = flask.render_template(
-            'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
-            tur='hos-geldin', bas=None, bit=None, hatali_kaynaklar=[], gunluk=gunluk(veri.gonderimler, simdi=SIMDI),
-            satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
-    assert "27.11.2026" in html and "1 / 1 / 0" in html and "6 / 5 / 3" in html and "2 kez" in html
-    assert "gunluk=1" in html and "Daha eski &raquo;" in html and "Daha yeni" not in html and "#gunluk" in html and "tur=hos-geldin" in html
+            return flask.render_template(
+                'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler),
+                tablo=tur_tablosu(veri.gonderimler, gun=gun, simdi=SIMDI), tur=tur, bas=None, bit=None, turler=TURLER,
+                hatali_kaynaklar=[k for k, _ in veri.hatalar], satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
+
+    for veri in (oku(posta_db, yorum_db, simdi=SIMDI), oku("yok-1", "yok-2", simdi=SIMDI)):   # açılma sütunları yok / kaynak yok
+        html = bas(veri)
+        assert "Tür Bazında Gönderim" in html and ">Toplam<" in html and "Son 30 gün" in html and "yaklaşık" in html
+        assert 'id="gunluk"' not in html and "#gunluk" not in html and "Günlük Kayıt" not in html and "Daha eski" not in html
+        assert "gun=2026-11-26" in html and "gun=2026-11-28" not in html and "disabled" in html   # bugünden ileri yok
+    _acilma(posta_db, yorum_db)
+    html = bas(oku(posta_db, yorum_db, simdi=SIMDI), gun=date(2026, 11, 24), tur='hos-geldin')
+    assert "24 Kasım 2026" in html and "gun=2026-11-23" in html and "gun=2026-11-25" in html and ">Bugün</a>" in html
+    assert 'value="2026-11-24"' in html and 'max="2026-11-27"' in html and "tur=hos-geldin" in html
+    assert 'name="tur" value="hos-geldin"' in html and 'name="gun" value="2026-11-24"' in html   # süzgeçler birbirini korur
+    assert "2 kez" in html and " / " not in html.split('id="tur-bazinda"')[1].split("</table>")[0]   # hücrede tek sayı
 
 
 def test_neye_tikladi_ve_siparis(posta_db, yorum_db):
@@ -449,6 +460,7 @@ def test_sablon_baglanti_yalniz_magaza_alani(posta_db, yorum_db):
     with app.test_request_context('/giden-epostalar'):
         html = flask.render_template(
             'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+            tablo=tur_tablosu(veri.gonderimler, simdi=SIMDI),
             tur=None, bas=None, bit=None, hatali_kaynaklar=[], satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
     hedefler = [h for h in re.findall(r'href="([^"]+)"', html) if not h.startswith("/")]
     assert len(hedefler) == 3 and all(h.startswith(("https://www.gullushoes.com/", "https://gullushoes.com/")) for h in hedefler)
