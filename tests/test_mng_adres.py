@@ -101,6 +101,20 @@ def test_cbs_ilce_coz_serbest_metin(cbs):
     assert cbs.ilce_coz("81", "Düzce/Merkez") == ("6", "MERKEZ")
     assert cbs.ilce_coz("41", "", "Yahya Kaptan Mah. İzmit") == ("9", "İZMİT")
     assert cbs.ilce_coz("34", "İstanbul") is None
+    assert cbs._yakin_ilce("16", "", "kat 4 numara 7 yemişehir") == ("4", "YENİŞEHİR")   # #1754 yazım hatası
+    assert cbs._yakin_ilce("16", "", "Yeni mahalle şehir caddesi no 4") is None            # yakın ama ilçe değil
+
+
+def test_cbs_mahalleden_ilce(cbs, monkeypatch):
+    monkeypatch.setattr(cbs, "_mahalleler", {"16": {"SEHREKUSTU": ["Yenişehir"], "MITHATPASA": ["Yenişehir", "Merkez"]}})
+    assert cbs.mahalle_ilceleri("16", "Sehrekustu mh ulucami cd no 6") == ["Yenişehir"]
+    assert cbs.mahalle_ilceleri(16, "Mithat Paşa Mahallesi 58034 sokak") == ["Yenişehir", "Merkez"]
+    assert cbs.mahalle_ilceleri("16", "ulucami cd no 6") == []
+    from mng_kargo.govde import Alici
+    tek = cbs.alici_tamamla(Alici(ad_soyad="A", adres="Sehrekustu mh ulucami cd no 6", telefon="", il="BURSA"))
+    assert (tek.ilce, tek.ilce_kodu) == ("YENİŞEHİR", 4)
+    cift = cbs.alici_tamamla(Alici(ad_soyad="A", adres="Mithat Paşa Mahallesi 58034 sokak", telefon="", il="BURSA"))
+    assert cift.ilce == ""                         # iki ilçede var → tahmin yok, insan seçer
 
 
 def test_cbs_alici_tamamla_kod_doldurur(cbs):

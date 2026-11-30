@@ -205,7 +205,10 @@ def _ilce_hatasi(alici: Alici, kayit: KargoGonderi) -> str | None:
     ANKARA / "19 MAYIS") yol gösteren mesaj; liste erişilemiyorsa doğrulama yapılmaz (None)."""
     ilce = (alici.ilce or "").strip()
     if not ilce:
-        return (f"İlçe bulunamadı (il: {alici.il or '?'}; adres: {(kayit.alici_adres or '')[:80]}). "
+        from .cbs import mahalle_ilceleri
+        adaylar = mahalle_ilceleri(alici.il_kodu, kayit.alici_adres) if alici.il_kodu else []
+        ipucu = f"Adresteki mahalle bu ilde birden çok ilçede var: {', '.join(adaylar)}. " if len(adaylar) > 1 else ""
+        return (f"İlçe bulunamadı (il: {alici.il or '?'}; adres: {(kayit.alici_adres or '')[:80]}). {ipucu}"
                 "Kargo Gönderileri'nden ilçeyi yazıp Yeniden Dene.")
     if alici.il_kodu:
         # Ada göre bakılır, koda değil: MNG il merkezi ilçesine (MERKEZ) "00" kodu verir, int("00") = 0.
@@ -215,7 +218,7 @@ def _ilce_hatasi(alici: Alici, kayit: KargoGonderi) -> str | None:
             adlar = ilce_adlari(alici.il_kodu)
         except Exception:
             adlar = []
-        if adlar and sadelestir(ilce) not in {sadelestir(a) for a in adlar}:
+        if adlar and sadelestir(ilce) not in {sadelestir(a).strip() for a in adlar}:
             return (f"İlçe '{ilce}' MNG'nin {alici.il} listesinde yok (mahalle adı olabilir). "
                     f"Geçerli ilçeler: {', '.join(adlar)}. Kargo Gönderileri'nden düzeltip Yeniden Dene.")
     return None

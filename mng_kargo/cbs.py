@@ -11,6 +11,7 @@ Canlı Shopify adresleri dağınık: province çoğu zaman boş, city serbest me
 """
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import os
@@ -28,6 +29,11 @@ ONBELLEK_DOSYASI = Path(os.getenv("MNG_CBS_ONBELLEK") or "uploads/mng_cbs.json")
 ONBELLEK_OMRU_SN = 7 * 24 * 3600
 _bellek: dict | None = None
 _ILCE_GENEL = {"MERKEZ"}          # tek başına geçerse il merkezi; metin eşlemesinde öncelik verilmez
+MAHALLE_DOSYASI = Path(__file__).with_name("mahalle_ilce.json")   # scripts/mahalle_ilce_uret.py üretir
+_mahalleler: dict | None = None
+_MAHALLE_EKLERI = {"MAH", "MH", "MHL", "MAHALLE", "MAHALLESI", "MAHALESI"}
+YAKIN_AD_ALT_SINIR = 6           # yazım hatası toleransı yalnız en az bu uzunluktaki sözcük/ilçe adında
+YAKIN_AD_ESIGI = 0.85             # difflib benzerlik eşiği (9 harfte 1 harf hata ≈ 0.89)
 
 
 def _api_ile_cek() -> dict:
@@ -117,10 +123,11 @@ def ilce_coz(il_kodu: str, *metinler: str) -> tuple[str, str] | None:
     for metin in metinler:
         if not metin:
             continue
-        duz = sadelestir(metin)
+        # MNG Kahramanmaraş'ın Onikişubat ilçesini "12 ŞUBAT" diye tutuyor
+        duz = sadelestir(metin).replace("ONIKISUBAT", "12 SUBAT").replace("ONIKI SUBAT", "12 SUBAT")
         sozcukler = set(s for s in _AYRAC.split(duz) if s)
         for d in sirali:
-            ad = sadelestir(d["name"])
+            ad = sadelestir(d["name"]).strip()    # MNG verisinde "PÜTÜRGE " sonda boşluklu
             if not ad:
                 continue
             if ad in _ILCE_GENEL:
@@ -130,6 +137,51 @@ def ilce_coz(il_kodu: str, *metinler: str) -> tuple[str, str] | None:
             if ad in sozcukler or (len(ad) >= 4 and ad in duz):
                 return d["code"], d["name"]
     return None
+
+
+def _yakin_ilce(il_kodu: str, *metinler: str) -> tuple[str, str] | None:
+    """Yazım hatası ("yemişehir" → YENİŞEHİR); kısa adlar yanlış eşleşmesin diye hariç."""
+    ilceler = (veri().get("ilceler") or {}).get(str(il_kodu)) or []
+    uzunlar = {sadelestir(d["name"]).strip(): d for d in ilceler if len(d["name"].strip()) >= YAKIN_AD_ALT_SINIR}
+    for metin in metinler:
+        for sozcuk in _AYRAC.split(sadelestir(metin or "")):
+            if len(sozcuk) < YAKIN_AD_ALT_SINIR:
+                continue
+            yakin = difflib.get_close_matches(sozcuk, uzunlar, n=1, cutoff=YAKIN_AD_ESIGI)
+            if yakin:
+                return uzunlar[yakin[0]]["code"], uzunlar[yakin[0]]["name"]
+    return None
+
+
+def mahalle_anahtar(ad: str) -> str:
+    """'Mithat Paşa' = 'Mithatpaşa' = 'MITHATPASA' (mahalle_ilce.json anahtarı)."""
+    return re.sub(r"[^A-Z0-9]", "", sadelestir(ad))
+
+
+def _mahalle_haritasi() -> dict:
+    global _mahalleler
+    if _mahalleler is None:
+        try:
+            _mahalleler = json.loads(MAHALLE_DOSYASI.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("[MNG CBS] mahalle listesi okunamadı; mahalleden ilçe bulunmayacak", exc_info=True)
+            _mahalleler = {}
+    return _mahalleler
+
+
+def mahalle_ilceleri(il_kodu, adres: str) -> list[str]:
+    """Adresteki 'X Mahallesi'nin o ilde bulunduğu ilçeler (müşteri ilçe yazmayıp yalnız mahalle yazınca).
+    Tek ilçe → kesin; birden çok → aynı adlı mahalle birkaç ilçede var, insan seçer; yok → []."""
+    il = _mahalle_haritasi().get(str(il_kodu).zfill(2)) or {}
+    sozcukler = [s for s in _AYRAC.split(sadelestir(adres or "")) if s]
+    for i, sozcuk in enumerate(sozcukler):
+        if sozcuk not in _MAHALLE_EKLERI:
+            continue
+        for n in (3, 2, 1):                       # uzun ad öncelikli: "Mithat Paşa" → "Paşa"dan önce
+            adlar = il.get(mahalle_anahtar("".join(sozcukler[i - n:i]))) if i >= n else None
+            if adlar:
+                return adlar
+    return []
 
 
 def ilce_adlari(il_kodu) -> list[str]:
@@ -151,6 +203,9 @@ def alici_tamamla(alici: Alici) -> Alici:
         return alici
     il_kodu, il_adi = il
     ilce = ilce_coz(il_kodu, alici.ilce, alici.adres)
+    if not ilce:                                  # ilçe adı metinde yok: mahalleden (tekse), sonra yazım hatasından
+        adaylar = mahalle_ilceleri(il_kodu, alici.adres)
+        ilce = (ilce_coz(il_kodu, adaylar[0]) if len(adaylar) == 1 else None) or _yakin_ilce(il_kodu, alici.ilce, alici.adres)
     if ilce:
         return replace(alici, il=il_adi, il_kodu=int(il_kodu), ilce=ilce[1], ilce_kodu=int(ilce[0]))
     return replace(alici, il=il_adi, il_kodu=int(il_kodu))
