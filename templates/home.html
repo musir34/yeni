@@ -449,6 +449,7 @@
         <a class="btn btn-warning m-1" href="{{ url_for('raf.raf_form_sayfasi') }}"><i class="fas fa-archive"></i> Raflar</a>
         <a class="btn btn-danger m-1" href="{{ url_for('iade_yonetimi.index') }}"><i class="fas fa-box-open"></i> Site İadeleri</a>
         {% if sayfa_erisebilir('gelen_yorumlar') %}<a class="btn btn-primary m-1" href="{{ url_for('gelen_yorumlar_bp.gelen_yorumlar_page') }}"><i class="fas fa-comment-dots"></i> Gelen Yorumlar</a>{% endif %}
+        {% if sayfa_erisebilir('giden_epostalar') %}<a class="btn btn-primary m-1" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page') }}"><i class="fas fa-envelope"></i> Giden E-postalar</a>{% endif %}
       </div>
     </div>
 

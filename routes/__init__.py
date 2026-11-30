@@ -56,6 +56,7 @@ def register_blueprints(app):
     from mng_kargo.shopify_webhook import shopify_webhook_bp  # 🚚 SHOPIFY SİPARİŞ WEBHOOK (public, MNG tutar/etiket)
     from iade_yonetimi import iade_yonetimi_bp  # 📦 SİTE İADE YÖNETİMİ
     from gelen_yorumlar import gelen_yorumlar_bp  # 💬 GELEN YORUMLAR (Güllü Yorum, salt okunur)
+    from giden_epostalar import giden_epostalar_bp  # ✉️ GİDEN E-POSTALAR (Güllü Posta + Güllü Yorum, salt okunur)
     from whatsapp_baglanti import whatsapp_baglanti_bp  # 📱 WHATSAPP COEXISTENCE BAĞLANTISI
     from whatsapp_webhook import whatsapp_webhook_bp  # 📱 WHATSAPP WEBHOOK (public, Coexistence şartı)
     from whatsapp_duyuru import whatsapp_duyuru_bp  # 📣 WHATSAPP DUYURU
@@ -121,6 +122,7 @@ def register_blueprints(app):
         shopify_webhook_bp,  # 🚚 SHOPIFY SİPARİŞ WEBHOOK (public, MNG tutar/etiket)
         iade_yonetimi_bp,  # 📦 SİTE İADE YÖNETİMİ
         gelen_yorumlar_bp,  # 💬 GELEN YORUMLAR (Güllü Yorum, salt okunur)
+        giden_epostalar_bp,  # ✉️ GİDEN E-POSTALAR (Güllü Posta + Güllü Yorum, salt okunur)
         whatsapp_baglanti_bp,  # 📱 WHATSAPP COEXISTENCE BAĞLANTISI
         whatsapp_webhook_bp,  # 📱 WHATSAPP WEBHOOK (public, Coexistence şartı)
         whatsapp_duyuru_bp,  # 📣 WHATSAPP DUYURU

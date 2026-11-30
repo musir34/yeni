@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}Giden E-postalar - Güllü Shoes{% endblock %}
+{% block extra_css %}
+<style>
+  .ge-card { border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.06); margin-bottom: 1.5rem; }
+  .ge-stat { text-align: center; padding: 1.1rem .5rem; }
+  .ge-stat .ge-sayi { font-size: 2rem; font-weight: 700; line-height: 1.1; }
+  .ge-stat .ge-etiket { font-size: .85rem; color: #6c757d; margin-top: .25rem; }
+  .ge-stat .ge-alt { font-size: .8rem; color: #6c757d; }
+  .ge-table td, .ge-table th { font-size: .85rem; white-space: nowrap; vertical-align: middle; }
+  .ge-table-wrap { overflow-x: auto; }
+  .ge-bos { color: #adb5bd; }
+  .ge-soluk { opacity: .55; }
+  .ge-mobil-bilgi { font-size: .75rem; color: #6c757d; font-weight: 400; line-height: 1.4; margin-top: .15rem; }
+  .ge-suzgec .form-control, .ge-suzgec .form-select { width: auto; }
+  /* Telefon: tablo satır kırsın (mobile.css nowrap sayfayı taşırıyor); ikincil sütunlar tarih altına iner */
+  @media (max-width: 767.98px) {
+    .ge-table td, .ge-table th { white-space: normal; font-size: .82rem; padding: .45rem .4rem; }
+    .ge-table .badge { white-space: nowrap; }
+    .ge-stat { padding: .75rem .4rem; }
+    .ge-stat .ge-sayi { font-size: 1.5rem; }
+    .ge-card { margin-bottom: 1rem; }
+    .ge-baslik-alt { margin-left: 0 !important; flex-basis: 100%; font-size: .85rem; }
+    .ge-suzgec .form-control, .ge-suzgec .form-select { flex: 1 1 8rem; }
+  }
+  @media (max-width: 575.98px) { .ge-sayfa .row { --bs-gutter-x: .75rem; } }
+</style>
+{% endblock %}
+{% block content %}
+{% set ortak = {'tur': tur, 'bas': bas.isoformat() if bas else None, 'bit': bit.isoformat() if bit else None} %}
+<div class="ge-sayfa">
+<div class="d-flex align-items-center mb-4 flex-wrap gap-2">
+  <a href="{{ url_for('home.home') }}" class="btn btn-outline-secondary btn-sm me-3"><i class="fas fa-home"></i> Anasayfa</a>
+  <h3 class="mb-0">✉️ Giden E-postalar</h3>
+  <button type="button" class="btn btn-warning btn-sm fw-bold px-3" data-bs-toggle="collapse"
+          data-bs-target="#sayfaYardim" aria-expanded="false" aria-controls="sayfaYardim"
+          title="Bu sayfa ne işe yarar?">!</button>
+  <span class="text-muted ms-3 ge-baslik-alt">Mağazanın müşterilere gönderdiği bütün e-postalar</span>
+</div>
+<div class="collapse mb-3" id="sayfaYardim">
+  <div class="alert alert-warning mb-0">
+    <strong>Bu sayfa ne işe yarar?</strong>
+    Mağazanın müşterilere kendiliğinden gönderdiği e-postaları gösterir: hoş geldin, geri çağırma,
+    yeni model duyurusu, yorum isteği ve yorum hatırlatması. Bu sayfa yalnız gösterir; buradan e-posta gönderilmez.
+    <ol class="mb-0 mt-2">
+      <li>Üstteki kutular bugün ve son 30 günde kaç e-posta gittiğini, kaç kişinin bağlantıya tıkladığını gösterir.</li>
+      <li>Listede her e-postanın ne zaman, hangi türde, kime gittiğini ve tıklanıp tıklanmadığını görürsünüz. Adresin tamamını yalnız yöneticiler görür; diğer kullanıcılara yarı kapalı gösterilir.</li>
+      <li>Belirli bir türü ya da tarih aralığını görmek için listenin üstündeki süzgeci kullanın.</li>
+      <li>"Sorunlar" bölümü ulaşmayan adresleri, e-posta almak istemeyenleri ve hata veren gönderim işlerini gösterir.</li>
+      <li>"Bekleyen duyurular" hazırlanmış ama henüz gönderilmemiş yeni model duyurularıdır.</li>
+    </ol>
+  </div>
+</div>
+
+{% for kaynak in hatali_kaynaklar %}
+<div class="alert alert-warning" role="alert">
+  <i class="fas fa-exclamation-triangle me-2"></i>{{ kaynak }} verisine ulaşılamadı
+</div>
+{% endfor %}
+
+<div class="row">
+  <div class="col-6 col-lg-3">
+    <div class="card ge-card ge-stat">
+      <div class="ge-sayi">{{ ozet.bugun_toplam }}</div>
+      <div class="ge-etiket"><i class="fas fa-paper-plane me-1"></i>Bugün gönderilen</div>
+      <div class="ge-alt">iki uygulama birlikte (günlük sınır)</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="card ge-card ge-stat">
+      <div class="ge-sayi text-primary">{{ ozet.son_donem_toplam }}</div>
+      <div class="ge-etiket"><i class="fas fa-calendar-alt me-1"></i>Son 30 gün</div>
+      <div class="ge-alt">{% if ozet.yarida_kalan %}{{ ozet.yarida_kalan }} yarıda kaldı{% else %}&nbsp;{% endif %}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-2">
+    <div class="card ge-card ge-stat">
+      <div class="ge-sayi text-success">{{ ozet.tiklayan }}</div>
+      <div class="ge-etiket"><i class="fas fa-mouse-pointer me-1"></i>Tıklayan</div>
+      <div class="ge-alt">%{{ ozet.tiklama_yuzde }} · son 30 gün</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-2">
+    <div class="card ge-card ge-stat">
+      <div class="ge-sayi text-danger">{{ ozet.reddedilen }}</div>
+      <div class="ge-etiket"><i class="fas fa-ban me-1"></i>Reddedilen</div>
+      <div class="ge-alt">adres kalıcı reddetti</div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-2">
+    <div class="card ge-card ge-stat">
+      <div class="ge-sayi text-secondary">{{ ozet.cikan }}</div>
+      <div class="ge-etiket"><i class="fas fa-user-slash me-1"></i>Abonelikten çıkan</div>
+      <div class="ge-alt">&nbsp;</div>
+    </div>
+  </div>
+</div>
+
+<div class="card ge-card">
+  <div class="card-header fw-bold">📊 Tür Bazında Gönderim</div>
+  <div class="card-body p-0 ge-table-wrap">
+    <table class="table ge-table mb-0">
+      <thead class="table-light"><tr><th>Tür</th><th class="text-end">Bugün</th><th class="text-end">Son 30 gün</th></tr></thead>
+      <tbody>
+        {% for kod in ozet.son_donem %}
+        <tr><td>{{ turler.get(kod, kod) }}</td><td class="text-end">{{ ozet.bugun.get(kod, 0) }}</td><td class="text-end">{{ ozet.son_donem[kod] }}</td></tr>
+        {% else %}
+        <tr><td colspan="3" class="text-center text-muted py-3">Veri yok</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card ge-card">
+  <div class="card-header fw-bold d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <span>📋 Gönderim Listesi <span class="badge bg-secondary ms-1">{{ satir_toplam }}</span></span>
+    <form method="get" action="{{ url_for('giden_epostalar_bp.giden_epostalar_page') }}" class="d-flex flex-wrap align-items-center gap-2 ge-suzgec">
+      <select name="tur" class="form-select form-select-sm" aria-label="Tür">
+        <option value="">Tüm türler</option>
+        {% for kod, ad in turler.items() %}<option value="{{ kod }}" {{ 'selected' if tur == kod }}>{{ ad }}</option>{% endfor %}
+      </select>
+      <input type="date" name="bas" value="{{ bas.isoformat() if bas }}" class="form-control form-control-sm" aria-label="Başlangıç tarihi">
+      <input type="date" name="bit" value="{{ bit.isoformat() if bit }}" class="form-control form-control-sm" aria-label="Bitiş tarihi">
+      <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-filter me-1"></i>Süz</button>
+      {% if tur or bas or bit %}<a href="{{ url_for('giden_epostalar_bp.giden_epostalar_page') }}" class="btn btn-outline-secondary btn-sm">Temizle</a>{% endif %}
+    </form>
+  </div>
+  <div class="card-body p-0 ge-table-wrap">
+    <table class="table table-hover ge-table mb-0">
+      <thead class="table-light">
+        <tr>
+          <th>Tarih</th>
+          <th>Tür</th>
+          <th class="d-none d-md-table-cell">Kime</th>
+          <th class="d-none d-md-table-cell">Başvuru</th>
+          <th>Sonuç</th>
+          <th class="d-none d-md-table-cell">Tıkladı mı</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in satirlar %}
+        <tr>
+          <td>{{ (s.sent_at | ist) or '—' }}
+            <div class="d-md-none ge-mobil-bilgi">{{ s.kime or '—' }}{% if s.basvuru %} · {{ s.basvuru }}{% endif %}{% if s.tikladi_at %}<br>Tıkladı {{ s.tikladi_at | ist }}{% endif %}</div></td>
+          <td><span class="badge bg-light text-dark">{{ s.tur_etiketi }}</span></td>
+          <td class="text-muted d-none d-md-table-cell">{{ s.kime or '—' }}</td>
+          <td class="d-none d-md-table-cell">{{ s.basvuru or '—' }}</td>
+          <td>{% if s.gitti %}<span class="badge bg-success">Gitti</span>{% else %}<span class="badge bg-danger">Yarıda kaldı</span>{% endif %}</td>
+          <td class="d-none d-md-table-cell">{% if s.tikladi_at %}{{ s.tikladi_at | ist }}{% if s.tiklama > 1 %} <span class="badge bg-success">{{ s.tiklama }} tık</span>{% endif %}{% else %}<span class="ge-bos">Tıklamadı</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-muted py-4">{% if hatali_kaynaklar|length == 2 %}Veri yok{% elif tur or bas or bit %}Bu süzgece uyan gönderim yok{% else %}Henüz gönderim yok{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if sayfa_toplam > 1 %}
+  <nav class="d-flex justify-content-center py-3" aria-label="Sayfalama">
+    <ul class="pagination pagination-sm mb-0 flex-wrap">
+      <li class="page-item {{ 'disabled' if sayfa <= 1 }}"><a class="page-link" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa - 1, **ortak) }}">&laquo; Önceki</a></li>
+      {% for n in range(1, sayfa_toplam + 1) %}
+        {% if n == 1 or n == sayfa_toplam or (n - sayfa)|abs <= 2 %}
+        <li class="page-item {{ 'active' if n == sayfa }}"><a class="page-link" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=n, **ortak) }}">{{ n }}</a></li>
+        {% elif (n - sayfa)|abs == 3 %}
+        <li class="page-item disabled"><span class="page-link">…</span></li>
+        {% endif %}
+      {% endfor %}
+      <li class="page-item {{ 'disabled' if sayfa >= sayfa_toplam }}"><a class="page-link" href="{{ url_for('giden_epostalar_bp.giden_epostalar_page', sayfa=sayfa + 1, **ortak) }}">Sonraki &raquo;</a></li>
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+
+<div class="row">
+  <div class="col-lg-6">
+    <div class="card ge-card">
+      <div class="card-header fw-bold">⚠️ Sorunlar <span class="text-muted fw-normal">(bir daha gönderilmeyecek adresler)</span></div>
+      <div class="card-body p-0 ge-table-wrap">
+        <table class="table ge-table mb-0">
+          <thead class="table-light"><tr><th>Tarih</th><th>Neden</th></tr></thead>
+          <tbody>
+            {# adres gösterilmez: yalnız tarih ve neden #}
+            {% for e in veri.engeller %}
+            <tr><td>{{ (e.created_at | ist) or '—' }}</td><td><span class="badge bg-{{ e.neden_renk }}">{{ e.neden_etiketi }}</span></td></tr>
+            {% else %}
+            <tr><td colspan="2" class="text-center text-muted py-3">{% if 'Güllü Posta' in hatali_kaynaklar %}Veri yok{% else %}Kayıt yok{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card ge-card">
+      <div class="card-header fw-bold">🛠️ Hata Veren Son İşler</div>
+      <div class="card-body p-0 ge-table-wrap">
+        <table class="table ge-table mb-0">
+          <thead class="table-light"><tr><th>Tarih</th><th>İş</th><th>Ayrıntı</th></tr></thead>
+          <tbody>
+            {% for i in veri.basarisiz_isler %}
+            <tr class="{{ 'ge-soluk' if i.deneme }}"><td>{{ (i.ran_at | ist) or '—' }}</td><td>{{ i.job }}</td><td class="text-muted" style="white-space:normal">{{ i.ayrinti }}</td></tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center text-muted py-3">{% if 'Güllü Posta' in hatali_kaynaklar %}Veri yok{% else %}Hata veren iş yok{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card ge-card">
+      <div class="card-header fw-bold">📣 Bekleyen Duyurular <span class="text-muted fw-normal">(hazırlandı, gönderilmedi)</span></div>
+      <div class="card-body p-0 ge-table-wrap">
+        <table class="table ge-table mb-0">
+          <thead class="table-light"><tr><th>Oluşturulma</th><th>Modeller</th><th>Önizleme</th></tr></thead>
+          <tbody>
+            {% for d in veri.duyurular %}
+            <tr>
+              <td>{{ (d.created_at | ist) or '—' }}</td>
+              <td style="white-space:normal">{% for kod, baslik in d.modeller %}<div><span class="fw-bold">{{ kod }}</span> {{ baslik }}</div>{% else %}<span class="ge-bos">—</span>{% endfor %}</td>
+              <td>{% if d.onizleme_at %}<span class="badge bg-success" title="{{ d.onizleme_at | ist }}">Gönderildi</span>{% else %}<span class="badge bg-secondary">Gönderilmedi</span>{% endif %}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center text-muted py-3">{% if 'Güllü Posta' in hatali_kaynaklar %}Veri yok{% else %}Bekleyen duyuru yok{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+</div>{# /ge-sayfa #}
+{% endblock %}
