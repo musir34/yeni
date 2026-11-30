@@ -91,9 +91,9 @@ def test_iki_kaynak_birlesir_ve_ozet(posta_db, yorum_db):
     assert [g.sent_at for g in veri.gonderimler] == sorted((g.sent_at for g in veri.gonderimler), reverse=True)
     assert len(veri.gonderimler) == 4 + 5                      # 4 posta + 3 istek + 2 hatırlatma
     o = veri.ozet
-    assert list(o.son_donem) == list(TURLER)                   # 5 tür, sabit sıra
-    assert o.son_donem == {"hos-geldin": 1, "geri-cagirma": 0, "yeni-model": 1, "yorum-istegi": 2, "yorum-hatirlatma": 2}
-    assert o.bugun == {"hos-geldin": 1, "geri-cagirma": 0, "yeni-model": 1, "yorum-istegi": 0, "yorum-hatirlatma": 0}
+    assert list(o.son_donem) == list(TURLER)                   # 7 tür, sabit sıra
+    assert o.son_donem == {"hos-geldin": 1, "geri-cagirma": 0, "yeni-model": 1, "sepet-hatirlatma": 0, "uye-hatirlatma": 0, "yorum-istegi": 2, "yorum-hatirlatma": 2}
+    assert o.bugun == {"hos-geldin": 1, "geri-cagirma": 0, "yeni-model": 1, "sepet-hatirlatma": 0, "uye-hatirlatma": 0, "yorum-istegi": 0, "yorum-hatirlatma": 0}
     assert o.bugun_toplam == 2 and o.son_donem_toplam == 6     # yarıda kalan ve 30 günden eski sayılmaz
     assert o.yarida_kalan == 2
     assert o.tiklayan == 2 and o.tiklama_yuzde == 33           # aynı bakış iki satıra yazılmaz
@@ -301,6 +301,98 @@ def _v030(posta_db, clicks=True):
         ])
     conn.commit()
     conn.close()
+
+
+# ---------------------------------------------------------------- 0.4.0: açılma + günlük kayıt
+def _acilma(posta_db, yorum_db):
+    conn = sqlite3.connect(posta_db)
+    for sutun in ("first_opened_at TEXT", "open_count INTEGER DEFAULT 0", "first_clicked_at TEXT"):
+        conn.execute(f"ALTER TABLE sends ADD COLUMN {sutun}")
+    conn.execute("UPDATE sends SET first_opened_at = '2026-11-27T14:48:00Z', open_count = 2 WHERE email_hash = 'h1'")
+    conn.execute("UPDATE sends SET first_clicked_at = '2026-11-27T02:00:00Z' WHERE email_hash = 'h2'")   # açılış damgası yok, tıklama var
+    conn.execute("UPDATE sends SET first_opened_at = '2026-11-20T09:30:00Z' WHERE email_hash = 'h3'")    # yarıda kaldı: sayılmaz
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(yorum_db)
+    for sutun in ("opened_at TEXT", "reminder_opened_at TEXT"):
+        conn.execute(f"ALTER TABLE requests ADD COLUMN {sutun}")
+    conn.execute("UPDATE requests SET reminder_opened_at = '2026-11-23T11:00:00Z' WHERE order_id = 1")
+    conn.commit()
+    conn.close()
+
+
+def test_acilma_sutunlari_yokken_eskisi_gibi(posta_db, yorum_db):
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)
+    assert veri.hatalar == () and all(g.acildi_at is None and g.acilma == 0 for g in veri.gonderimler)
+    assert veri.ozet.acan == veri.ozet.tiklayan == 2           # yalnız tıklayanlar açmış sayılır
+
+
+def test_acildi_damga_ya_da_tiklama(posta_db, yorum_db):
+    _acilma(posta_db, yorum_db)
+    veri = oku(posta_db, yorum_db, simdi=SIMDI)
+    posta = {g.tur: g for g in veri.gonderimler if g.sent_at.month == 11 and not g.tur.startswith("yorum-")}
+    assert posta["hos-geldin"].acildi and posta["hos-geldin"].acilma == 2 and not posta["hos-geldin"].tikladi_at
+    assert posta["yeni-model"].acildi and posta["yeni-model"].acildi_at is None        # tıklayan açmıştır
+    yorum = {(g.basvuru, g.tur): g for g in veri.gonderimler if g.tur.startswith("yorum-")}
+    assert yorum[("#1372", "yorum-hatirlatma")].acildi_at and not yorum[("#1372", "yorum-hatirlatma")].tikladi_at
+    assert yorum[("#1372", "yorum-istegi")].acildi and yorum[("#1372", "yorum-istegi")].acildi_at is None
+    assert not yorum[("#1374", "yorum-istegi")].acildi
+    # son 30 gün, ulaşan 6: hos-geldin, yeni-model, #1372 istek + hatırlatma, #1373 hatırlatma
+    assert veri.ozet.acan == 5 and veri.ozet.acma_yuzde == 83 and veri.ozet.tiklayan == 3
+
+
+def test_gunluk_kayit(posta_db, yorum_db):
+    from giden_epostalar_service import gunluk
+    _acilma(posta_db, yorum_db)
+    g = oku(posta_db, yorum_db, simdi=SIMDI).gonderimler
+    k = gunluk(g, simdi=SIMDI)
+    assert k.turler == tuple(TURLER) and (k.bas, k.bit) == (date(2026, 10, 29), date(2026, 11, 27)) and k.eski_var
+    assert [s.gun for s in k.satirlar] == [date(2026, 11, 27), date(2026, 11, 24), date(2026, 11, 23), date(2026, 11, 21), date(2026, 11, 20)]
+    sutun = {t: i for i, t in enumerate(k.turler)}
+    bugun = k.satirlar[0]                                      # UTC dün 22:30 → İstanbul bugün; yarıda kalan istek sayılmaz
+    assert bugun.hucreler[sutun["hos-geldin"]] == (1, 1, 0) and bugun.hucreler[sutun["yeni-model"]] == (1, 1, 1)
+    assert bugun.hucreler[sutun["yorum-istegi"]] is None and bugun.toplam == (2, 2, 1)
+    assert k.satirlar[-1].hucreler[sutun["geri-cagirma"]] is None                      # delivered = 0 sayılmaz
+    assert k.toplam.gun is None and k.toplam.toplam == (6, 5, 3)
+    assert k.toplam.hucreler[sutun["yorum-hatirlatma"]] == (2, 2, 1) and k.toplam.hucreler[sutun["sepet-hatirlatma"]] is None
+    eski = gunluk(g, sayfa=2, simdi=SIMDI)                     # 30'ar gün geriye: 30 Ağu – 28 Eyl
+    assert (eski.bas, eski.bit) == (date(2026, 8, 30), date(2026, 9, 28))
+    assert [s.gun for s in eski.satirlar] == [date(2026, 9, 1)] and not eski.eski_var and eski.toplam.toplam == (1, 0, 0)
+    bos = gunluk((), simdi=SIMDI)
+    assert bos.satirlar == () and bos.toplam.toplam == (0, 0, 0) and not bos.eski_var
+
+
+def test_sablon_gunluk_ve_acildi(posta_db, yorum_db):
+    flask = pytest.importorskip("flask")
+    from jinja2 import ChoiceLoader, DictLoader, FileSystemLoader
+    from giden_epostalar_service import gunluk
+    from time_utils import fmt_ist
+
+    _acilma(posta_db, yorum_db)
+    app = flask.Flask(__name__)
+    app.jinja_loader = ChoiceLoader([
+        DictLoader({'base.html': '{% block content %}{% endblock %}'}),
+        FileSystemLoader(str(Path(__file__).resolve().parents[1] / 'templates'))])
+    app.jinja_env.filters['ist'] = fmt_ist
+    app.add_url_rule('/', endpoint='home.home', view_func=lambda: 'home')
+    app.add_url_rule('/giden-epostalar', endpoint='giden_epostalar_bp.giden_epostalar_page', view_func=lambda: '')
+    for veri, sayfa in ((oku(posta_db, yorum_db, simdi=SIMDI), 1), (oku("yok-1", "yok-2", simdi=SIMDI), 0)):
+        with app.test_request_context('/giden-epostalar'):
+            html = flask.render_template(
+                'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+                tur=None, bas=None, bit=None, hatali_kaynaklar=[k for k, _ in veri.hatalar],
+                gunluk=gunluk(veri.gonderimler, sayfa=sayfa, simdi=SIMDI),
+                satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
+        assert "Günlük Kayıt" in html and "Dönem toplamı" in html and "yaklaşık" in html and "Açan" in html
+    assert "Veri yok" in html and "Daha eski &raquo;" not in html and "Daha yeni" not in html   # iki kaynak da yok
+    with app.test_request_context('/giden-epostalar'):
+        veri = oku(posta_db, yorum_db, simdi=SIMDI)
+        html = flask.render_template(
+            'giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=list(veri.gonderimler), turler=TURLER,
+            tur='hos-geldin', bas=None, bit=None, hatali_kaynaklar=[], gunluk=gunluk(veri.gonderimler, simdi=SIMDI),
+            satir_toplam=len(veri.gonderimler), sayfa=1, sayfa_toplam=1)
+    assert "27.11.2026" in html and "1 / 1 / 0" in html and "6 / 5 / 3" in html and "2 kez" in html
+    assert "gunluk=1" in html and "Daha eski &raquo;" in html and "Daha yeni" not in html and "#gunluk" in html and "tur=hos-geldin" in html
 
 
 def test_neye_tikladi_ve_siparis(posta_db, yorum_db):

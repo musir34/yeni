@@ -10,7 +10,7 @@ from flask import Blueprint, render_template, request, session
 
 from login_logout import login_required, roles_required
 from gelen_yorumlar import _sayfa_no
-from giden_epostalar_service import TURLER, oku, suz
+from giden_epostalar_service import TURLER, _tam, gunluk, oku, suz
 from logger_config import app_logger as logger
 
 giden_epostalar_bp = Blueprint('giden_epostalar_bp', __name__)
@@ -44,5 +44,7 @@ def giden_epostalar_page():
     satirlar = satirlar[(sayfa - 1) * SAYFA_BOYU:sayfa * SAYFA_BOYU]
     return render_template('giden_epostalar.html', veri=veri, ozet=veri.ozet, satirlar=satirlar,
                            turler=TURLER, tur=tur, bas=bas, bit=bit,
+                           # 120 dönem ≈ 10 yıl: tarih taşmasın diye üst sınır
+                           gunluk=gunluk(veri.gonderimler, sayfa=min(max(0, _tam(request.args.get('gunluk'))), 120)),
                            hatali_kaynaklar=[k for k, _ in veri.hatalar],
                            satir_toplam=satir_toplam, sayfa=sayfa, sayfa_toplam=sayfa_toplam)

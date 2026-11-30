@@ -34,4 +34,16 @@ Neden: Komutan mağazanın müşterilere gönderdiği bütün e-postaları panel
   - Kart sayısı: son 30 günde giden e-postalardaki FARKLI sipariş no (aynı sipariş iki e-postada bir sayılır).
   - Güllü Yorum satırlarında iki sütun da "—". clicks tablosu / sütunlar yoksa eskisi gibi çalışır.
   - Test: 18 test (gelen_yorumlar ile 30 geçti).
+- 2026-11-30 (Komutan: "her gün kaç tane ne gitti, kaç tane ne açıldı… günlük kaydı görebileyim";
+  yerelde, commit yok; önceki ekler 11d004b ile yayında): açılma + "Günlük Kayıt".
+  - Türler 7: sepet-hatirlatma, uye-hatirlatma eklendi (Güllü Posta 0.4.0; koordinatör düzeltmesi).
+  - Açılma sütunları: sends.first_opened_at / open_count; requests.opened_at (istek) / reminder_opened_at
+    (hatırlatma). Sütun yoksa NULL okunur, ekran eskisi gibi. `Gonderim.acildi` = açılış damgası dolu YA DA
+    tıklama var. Listede "Açıldı (yaklaşık)" sütunu: damga varsa saat, yalnız tıklama varsa "Açıldı" rozeti,
+    yoksa "—" (sütun henüz yokken "Açılmadı" demek yanlış olurdu). Özet kartı "Açan (yaklaşık)" + oran.
+  - Günlük Kayıt: `gunluk(gonderimler, sayfa, simdi)` zaten okunan satırlardan tek geçişte toplar (ek sorgu
+    yok, panel yazmaz). Gün × tür, hücre gitti / açıldı / tıkladı, Toplam sütunu, üstte dönem toplamı;
+    İstanbul günü, yalnız delivered=1; yalnız gönderim olan günler satır olur. `?gunluk=N` 30'ar gün geriye
+    (üst sınır 120), "Daha eski" yalnız daha eski gönderim varsa görünür.
+  - Test: 22 test (gelen_yorumlar ile 34 geçti).
 - Deploy: tablo/migration yok; git pull + restart yeter. Yol farklıysa .env'e GULLU_POSTA_DB.

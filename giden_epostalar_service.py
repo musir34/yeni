@@ -29,11 +29,13 @@ POSTA_DB_YOLU = os.getenv("GULLU_POSTA_DB", VARSAYILAN_POSTA_DB)
 
 TUR_YORUM_ISTEGI = "yorum-istegi"
 TUR_YORUM_HATIRLATMA = "yorum-hatirlatma"
-# Ekrandaki 5 tür (sıra = kart ve süzgeç sırası); bilinmeyen tür olduğu gibi gösterilir
+# Ekrandaki 7 tür (sıra = kart ve süzgeç sırası); bilinmeyen tür olduğu gibi gösterilir
 TURLER = {
     "hos-geldin": "Hoş geldin",
     "geri-cagirma": "Geri çağırma",
     "yeni-model": "Yeni model",
+    "sepet-hatirlatma": "Sepet hatırlatma",  # Güllü Posta 0.4.0 (30 Kasım 2026)
+    "uye-hatirlatma": "Üye hatırlatma",
     TUR_YORUM_ISTEGI: "Yorum isteği",
     TUR_YORUM_HATIRLATMA: "Yorum hatırlatma",
 }
@@ -52,7 +54,8 @@ SON_IS_SINIRI = 20
 DENEME_SONEKI = "(deneme)"
 _ADRES_DESENI = re.compile(r"[\w.+-]+@[\w.-]+")
 _EN_ESKI = datetime.min.replace(tzinfo=timezone.utc)
-TIKLANAN_SINIRI = 3              # satırda gösterilen farklı bağlantı; fazlası "+N"
+GUNLUK_GUN = 30                  # "Günlük kayıt" dönemi; "daha eski" bu kadar gün geriye gider
+TIKLANAN_SINIRI = 3             # satırda gösterilen farklı bağlantı; fazlası "+N"
 MAGAZA_ALANI = "gullushoes.com"  # yalnız https + bu alan adı (ve alt alanları) bağlantı yapılır
 _GUVENLI_URL = re.compile(r"[!-\[\]-~]+")   # boşluk, denetim karakteri, ters bölü yok
 
@@ -76,6 +79,13 @@ class Gonderim:
     tiklanan_fazla: int = 0                  # gösterilmeyen farklı bağlantı sayısı
     siparis: str = ""                        # e-postadan sonraki 7 günde verilen sipariş no (Güllü Posta yazar)
     siparis_at: datetime | None = None
+    acildi_at: datetime | None = None        # ilk açılış (görünmez görsel; yaklaşık). Sütun yoksa None
+    acilma: int = 0
+
+    @property
+    def acildi(self) -> bool:
+        """Açılış damgası dolu YA DA tıklama var (tıklayan açmıştır) — brif 2026-11-30."""
+        return self.acildi_at is not None or self.tikladi_at is not None
 
     @property
     def tur_etiketi(self) -> str:
@@ -121,6 +131,11 @@ class Ozet:
     reddedilen: int = 0                             # suppressions hard_bounce (tümü)
     cikan: int = 0                                  # suppressions unsubscribe (tümü)
     siparis_veren: int = 0                          # son dönemde gidenlerden sonraki 7 günde sipariş (farklı sipariş no)
+    acan: int = 0                                   # son dönemde gidenlerden açan (yaklaşık; tıklayan da açmış sayılır)
+
+    @property
+    def acma_yuzde(self) -> int:
+        return _yuzde(self.acan, self.son_donem_toplam)
 
     @property
     def bugun_toplam(self) -> int:
@@ -133,6 +148,24 @@ class Ozet:
     @property
     def tiklama_yuzde(self) -> int:
         return _yuzde(self.tiklayan, self.son_donem_toplam)
+
+
+@dataclass(frozen=True)
+class GunSatir:
+    gun: date | None                                   # None = dönem toplamı satırı
+    hucreler: tuple[tuple[int, int, int] | None, ...]  # tür sırasıyla (gitti, açıldı, tıkladı); gönderim yoksa None
+    toplam: tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class Gunluk:
+    turler: tuple[str, ...]
+    satirlar: tuple[GunSatir, ...]      # yalnız gönderim olan günler, en yeni üstte
+    toplam: GunSatir
+    bas: date
+    bit: date
+    sayfa: int                          # 0 = son GUNLUK_GUN gün, 1 = ondan önceki GUNLUK_GUN gün…
+    eski_var: bool                      # bu dönemden eski gönderim var mı ("daha eski" düğmesi)
 
 
 @dataclass(frozen=True)
@@ -247,8 +280,10 @@ def _posta_oku(conn: sqlite3.Connection, yonetici: bool = False) -> tuple[list[G
             tiklanan_fazla=max(0, len(tiklanan.get(r["id"], ())) - TIKLANAN_SINIRI),
             siparis=_metin(r["order_name"]).strip(),
             siparis_at=utc_parse(r["ordered_at"]),
+            acildi_at=utc_parse(r["first_opened_at"]),
+            acilma=_tam(r["open_count"]),
         )
-        for r in _sec(conn, "sends", ("id", "order_name", "ordered_at", "kind", "ref", "sent_at", "delivered", "email", "email_masked", "first_clicked_at", "click_count"))
+        for r in _sec(conn, "sends", ("first_opened_at", "open_count", "id", "order_name", "ordered_at", "kind", "ref", "sent_at", "delivered", "email", "email_masked", "first_clicked_at", "click_count"))
     ]
     engeller = [Engel(utc_parse(r["created_at"]), _metin(r["reason"]))
                 for r in _sec(conn, "suppressions", ("created_at", "reason"))]
@@ -270,17 +305,18 @@ def _yorum_oku(conn: sqlite3.Connection, yonetici: bool = False) -> list[Gonderi
     """requests → yorum isteği satırı + (hatırlatma gittiyse) ayrı hatırlatma satırı.
     Tıklama (first_viewed_at) tek satıra yazılır: hatırlatmadan sonraysa hatırlatmaya, değilse isteğe."""
     gonderimler = []
-    for r in _sec(conn, "requests", ("order_name", "email", "sent_at", "delivered", "reminder_sent_at", "first_viewed_at")):
+    for r in _sec(conn, "requests", ("order_name", "email", "sent_at", "delivered", "reminder_sent_at", "first_viewed_at",
+                                     "opened_at", "reminder_opened_at")):
         kime, basvuru = _kime(r["email"], email_maskele(r["email"]), yonetici), _metin(r["order_name"])
         gonderim, hatirlatma, bakti = utc_parse(r["sent_at"]), utc_parse(r["reminder_sent_at"]), utc_parse(r["first_viewed_at"])
         hatirlatmayla = bool(bakti and hatirlatma and bakti >= hatirlatma)
         if gonderim:
             gonderimler.append(Gonderim(gonderim, TUR_YORUM_ISTEGI, kime, basvuru, _tam(r["delivered"]) == 1,
-                                        None if hatirlatmayla else bakti))
+                                        None if hatirlatmayla else bakti, acildi_at=utc_parse(r["opened_at"])))
         if hatirlatma:
             # requests'te hatırlatmanın ayrı teslim bilgisi yok; damga varsa gitti sayılır
             gonderimler.append(Gonderim(hatirlatma, TUR_YORUM_HATIRLATMA, kime, basvuru, True,
-                                        bakti if hatirlatmayla else None))
+                                        bakti if hatirlatmayla else None, acildi_at=utc_parse(r["reminder_opened_at"])))
     return gonderimler
 
 
@@ -299,7 +335,7 @@ def _ozetle(gonderimler: list[Gonderim], engeller: list[Engel], simdi: datetime)
     esik = simdi - timedelta(days=OZET_GUN)
     bugun = {t: 0 for t in TURLER}
     son_donem = {t: 0 for t in TURLER}
-    tiklayan = yarida = 0
+    tiklayan = yarida = acan = 0
     siparisler = set()
     for g in gonderimler:
         if not g.sent_at or g.sent_at < esik:
@@ -309,11 +345,12 @@ def _ozetle(gonderimler: list[Gonderim], engeller: list[Engel], simdi: datetime)
             continue
         son_donem[g.tur] = son_donem.get(g.tur, 0) + 1
         tiklayan += g.tikladi_at is not None
+        acan += g.acildi
         if g.siparis:
             siparisler.add(g.siparis)
         if to_ist(g.sent_at).date() == bugun_gun:
             bugun[g.tur] = bugun.get(g.tur, 0) + 1
-    return Ozet(bugun=bugun, son_donem=son_donem, tiklayan=tiklayan, yarida_kalan=yarida, siparis_veren=len(siparisler),
+    return Ozet(bugun=bugun, son_donem=son_donem, tiklayan=tiklayan, yarida_kalan=yarida, siparis_veren=len(siparisler), acan=acan,
                 reddedilen=sum(e.neden == ENGEL_HARD_BOUNCE for e in engeller),
                 cikan=sum(e.neden in ENGEL_CIKISLAR for e in engeller))
 
@@ -341,6 +378,38 @@ def oku(posta_db: str | None = None, yorum_db: str | None = None, simdi: datetim
         duyurular=tuple(_yeniden_eskiye(duyurular, lambda d: d.created_at)),
         hatalar=tuple(hatalar),
     )
+
+
+def gunluk(gonderimler, sayfa: int = 0, simdi: datetime | None = None) -> Gunluk:
+    """Gün × tür tablosu (gitti / açıldı / tıkladı), İstanbul günü, yalnız delivered=1.
+    Zaten okunmuş satırlardan tek geçişte toplanır: ek sorgu yok, panel hiçbir yere yazmaz."""
+    bit = to_ist(simdi or datetime.now(timezone.utc)).date() - timedelta(days=GUNLUK_GUN * sayfa)
+    bas = bit - timedelta(days=GUNLUK_GUN - 1)
+    sayac: dict = {}
+    eski_var = False
+    for g in gonderimler:
+        if not g.sent_at or not g.gitti:
+            continue
+        gun = to_ist(g.sent_at).date()
+        if gun < bas:
+            eski_var = True
+        elif gun <= bit:
+            h = sayac.setdefault((gun, g.tur), [0, 0, 0])
+            h[0] += 1
+            h[1] += g.acildi
+            h[2] += g.tikladi_at is not None
+    turler = tuple(TURLER) + tuple(sorted({t for _, t in sayac} - set(TURLER)))
+
+    def topla(hucreler) -> tuple[int, int, int]:
+        return tuple(sum(h[i] for h in hucreler if h) for i in range(3))
+
+    satirlar = []
+    for gun in sorted({g for g, _ in sayac}, reverse=True):
+        hucreler = tuple(tuple(sayac[(gun, t)]) if (gun, t) in sayac else None for t in turler)
+        satirlar.append(GunSatir(gun, hucreler, topla(hucreler)))
+    donem = tuple(topla(sutun) if any(sutun) else None
+                  for sutun in ([s.hucreler[i] for s in satirlar] for i in range(len(turler))))
+    return Gunluk(turler, tuple(satirlar), GunSatir(None, donem, topla(donem)), bas, bit, sayfa, eski_var)
 
 
 def suz(gonderimler, tur: str | None = None, bas: date | None = None, bit: date | None = None) -> list[Gonderim]:
