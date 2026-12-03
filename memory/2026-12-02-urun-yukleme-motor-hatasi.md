@@ -36,3 +36,21 @@ listesini canlı çekmenin yolu yok (abonelik oturumu liste vermiyor); bunun yer
 - Test: tests/test_urun_yukleme_shopify_eksik.py (17 geçti, --noconftest + sqlite).
 
 Uçtan uca (sunucuda gerçek çağrı) denenmedi; deploy bekliyor.
+
+## 2026-12-03 — Trendyol "link gerektiren özellik" reddi (040, 39 varyantın 29'u)
+
+Motor düzelince ilk yüklemede batch reddi: AI, serbest metinli "Paket Görseli (arka/ön)" ve
+"Kullanım Talimatı" özelliklerine düz yazı yazmış; Trendyol bunlarda görsel/dosya LİNKİ istiyor.
+Fix: `urun_yukleme/routes.py` `_GEREKSIZ_OZELLIK` desenine iki ad eklendi → AI kataloğuna girmez,
+öneri üretilmez. Ada göre eleme; Trendyol başka link özelliği eklerse desene eklenir.
+Mevcut taslakta (040) bu üç kutu elle boşaltılıp yeniden yüklenmeli.
+
+## 2026-12-03 — Kısmen reddedilen batch taslağı kilitliyordu
+
+040'ta özellik kutuları boşaltılıp yeniden yüklenmek istenince "Taslak yüklemeye uygun durumda
+değil: gonderildi". Kök: batch COMPLETED gelince reddedilen varyant (hatali > 0) olsa da taslak
+"gonderildi" sayılıyor, yukle() yalnız hazir/hata kabul ediyordu. Fix (`urun_yukleme/routes.py`):
+- yukle(): durum "gonderildi" + batch_sonuc.hatali > 0 ise yeniden yüklemeye izin.
+- _yukle_worker: hatali > 0 ise Trendyol "tamam" sayılmaz, yeniden gönderilir.
+- _trendyol_gonder: tekrar denemede yalnız önceki batch'in reddettiği barkodlar gider.
+Test: test_trendyol_tekrar_denemede_yalniz_reddedilen_barkodlar_gider (18 geçti).

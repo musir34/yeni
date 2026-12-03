@@ -227,7 +227,9 @@ def gorsel_onizle():
 
 # ------------------------------------------------------------- taslak üretimi
 
-_GEREKSIZ_OZELLIK = re.compile(r"ithalatçı|üretici|analiz testi", re.I)
+# Paket Görseli / Kullanım Talimatı: Trendyol görsel/dosya LİNKİ ister; AI düz yazı yazınca batch reddeder.
+# shortcut: ada göre eleme — Trendyol başka link isteyen özellik eklerse buraya ad eklenir.
+_GEREKSIZ_OZELLIK = re.compile(r"ithalatçı|üretici|analiz testi|paket görseli|kullanım talimatı", re.I)
 
 
 def _ozellik_katalogu(cid: int) -> tuple[dict, dict]:
@@ -824,6 +826,12 @@ def _trendyol_gonder(taslak: dict, form: dict, renk_gorselleri: dict) -> dict:
                                   "attributeValueId": int(beden_deger[beden])}],
             })
 
+    # Tekrar denemede yalnız önceki batch'te REDDEDİLEN barkodlar gider; kabul
+    # edilenler yeniden gönderilmez (çift barkod hatası olmasın).
+    reddedilen = {h.get("barkod") for h in (taslak.get("batch_sonuc") or {}).get("hatalar") or []}
+    if reddedilen:
+        items = [i for i in items if i["barcode"] in reddedilen]
+
     if not items:
         return {"varyant": 0,
                 "mesaj": "Tüm renk/beden varyantları zaten Trendyol'da — yeni gönderim gerekmedi."}
@@ -894,7 +902,9 @@ def _yukle_worker(app, taslak_id: str) -> None:
             # Hedefler bağımsız ve İDEMPOTENT denenir: daha önce başarılmış hedef
             # yeniden gönderilmez (tekrar denemede çift batch / çift ürün oluşmaz).
             hatalar = []
-            trendyol_tamam = bool(taslak.get("batch_sonuc")) and not taslak["batch_sonuc"].get("hata")
+            # Batch COMPLETED olsa da reddedilen varyant varsa (hatali > 0) Trendyol tamam sayılmaz.
+            trendyol_tamam = (bool(taslak.get("batch_sonuc")) and not taslak["batch_sonuc"].get("hata")
+                              and not taslak["batch_sonuc"].get("hatali"))
             if "trendyol" in hedefler and not trendyol_tamam:
                 taslak["durum"] = "gonderiliyor"
                 _taslak_kaydet(taslak_id, taslak)
@@ -942,7 +952,10 @@ def yukle():
         f = request.json or {}
         taslak_id = f.get("taslak_id") or ""
         taslak = _taslak_oku(taslak_id)
-        if taslak.get("durum") not in ("hazir", "hata"):
+        # "gonderildi" ama Trendyol bazı varyantları reddettiyse düzeltip yeniden yüklenebilir.
+        reddedilen_var = (taslak.get("durum") == "gonderildi"
+                          and (taslak.get("batch_sonuc") or {}).get("hatali"))
+        if taslak.get("durum") not in ("hazir", "hata") and not reddedilen_var:
             return jsonify({"success": False,
                             "error": f"Taslak yüklemeye uygun durumda değil: {taslak.get('durum')}"}), 400
         if isinstance(f.get("form"), dict):  # fiyat/özellik seçimleri yükleme anında gelir

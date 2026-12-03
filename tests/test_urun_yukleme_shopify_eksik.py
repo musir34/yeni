@@ -376,3 +376,26 @@ def test_claude_hata_mesaji_nedeni_stdout_jsonundan_alir():
     assert "claude-fable-5.2" in _claude_hata_mesaji(stdout, "")
     assert _claude_hata_mesaji("", "kota doldu") == "kota doldu"
     assert _claude_hata_mesaji("", "") == "bilinmeyen hata"
+
+
+def test_trendyol_tekrar_denemede_yalniz_reddedilen_barkodlar_gider(monkeypatch):
+    """Canlı ders (2026-12-03, 040): batch COMPLETED ama 29 varyant reddedildi; tekrar
+    yüklemede kabul edilenler yeniden gönderilmemeli."""
+    from urun_yukleme import routes
+
+    gonderilen = []
+    monkeypatch.setattr(routes.katalog, "zorunlu_tamamla", lambda *a, **k: ([], {}, []))
+    monkeypatch.setattr(routes.katalog, "urun_gonder", lambda items: gonderilen.extend(items) or "b1")
+    monkeypatch.setattr(routes.katalog, "batch_durum",
+                        lambda b: {"durum": "COMPLETED", "toplam": 1, "hatali": 0, "hatalar": []})
+    monkeypatch.setattr(routes.time, "sleep", lambda s: None)
+    bc = ["1" * routes.katalog.BARKOD_UZUNLUK, "2" * routes.katalog.BARKOD_UZUNLUK]
+    taslak = {"model_kodu": "040", "bedenler": ["36", "37"],
+              "renkler": {"Siyah": {"barkodlar": bc, "baslik": "b", "aciklama": "a"}},
+              "batch_sonuc": {"durum": "COMPLETED", "hatali": 1,
+                              "hatalar": [{"barkod": bc[1], "sebepler": ["x"]}]}}
+    form = {"kategori_id": 1, "liste_fiyat": 2, "satis_fiyat": 1, "beden_attr_id": 9,
+            "beden_degerleri": {"36": 1, "37": 2}}
+    sonuc = routes._trendyol_gonder(taslak, form, {"Siyah": ["https://x/1.jpg"]})
+    assert [i["barcode"] for i in gonderilen] == [bc[1]]
+    assert sonuc["varyant"] == 1
