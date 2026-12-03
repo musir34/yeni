@@ -385,6 +385,8 @@ def test_trendyol_tekrar_denemede_yalniz_reddedilen_barkodlar_gider(monkeypatch)
 
     gonderilen = []
     monkeypatch.setattr(routes.katalog, "zorunlu_tamamla", lambda *a, **k: ([], {}, []))
+    monkeypatch.setattr(routes.katalog, "kategori_ozellikleri", lambda cid: [
+        {"id": 1324, "ad": "Kullanım Talimatı"}, {"id": 987, "ad": "Materyal Bileşeni"}])
     monkeypatch.setattr(routes.katalog, "urun_gonder", lambda items: gonderilen.extend(items) or "b1")
     monkeypatch.setattr(routes.katalog, "batch_durum",
                         lambda b: {"durum": "COMPLETED", "toplam": 1, "hatali": 0, "hatalar": []})
@@ -395,7 +397,12 @@ def test_trendyol_tekrar_denemede_yalniz_reddedilen_barkodlar_gider(monkeypatch)
               "batch_sonuc": {"durum": "COMPLETED", "hatali": 1,
                               "hatalar": [{"barkod": bc[1], "sebepler": ["x"]}]}}
     form = {"kategori_id": 1, "liste_fiyat": 2, "satis_fiyat": 1, "beden_attr_id": 9,
-            "beden_degerleri": {"36": 1, "37": 2}}
+            "beden_degerleri": {"36": 1, "37": 2},
+            "ozellik_secimleri": [{"attributeId": 1324, "customAttributeValue": "Bezle silin"},
+                                  {"attributeId": 987, "customAttributeValue": "Vegan deri"}]}
     sonuc = routes._trendyol_gonder(taslak, form, {"Siyah": ["https://x/1.jpg"]})
     assert [i["barcode"] for i in gonderilen] == [bc[1]]
     assert sonuc["varyant"] == 1
+    # Link isteyen özelliğe (Kullanım Talimatı) yazılmış düz metin gönderilmez; diğeri gider.
+    gidenler = {a["attributeId"] for a in gonderilen[0]["attributes"]}
+    assert 1324 not in gidenler and 987 in gidenler

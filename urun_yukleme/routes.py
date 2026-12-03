@@ -227,9 +227,10 @@ def gorsel_onizle():
 
 # ------------------------------------------------------------- taslak üretimi
 
-# Paket Görseli / Kullanım Talimatı: Trendyol görsel/dosya LİNKİ ister; AI düz yazı yazınca batch reddeder.
+# Paket Görseli / Kullanım Talimatı: Trendyol görsel/dosya LİNKİ ister; düz yazı gidince batch reddeder.
 # shortcut: ada göre eleme — Trendyol başka link isteyen özellik eklerse buraya ad eklenir.
-_GEREKSIZ_OZELLIK = re.compile(r"ithalatçı|üretici|analiz testi|paket görseli|kullanım talimatı", re.I)
+_LINK_ISTEYEN_OZELLIK = re.compile(r"paket görseli|kullanım talimatı", re.I)
+_GEREKSIZ_OZELLIK = re.compile(r"ithalatçı|üretici|analiz testi|" + _LINK_ISTEYEN_OZELLIK.pattern, re.I)
 
 
 def _ozellik_katalogu(cid: int) -> tuple[dict, dict]:
@@ -780,6 +781,15 @@ def _trendyol_gonder(taslak: dict, form: dict, renk_gorselleri: dict) -> dict:
                     secili.add(s["attributeId"])
         except Exception:
             logger.warning("[URUN] mevcut model özellikleri devralınamadı", exc_info=True)
+
+    # Link isteyen özelliklere yazılmış düz metin gönderilmez (eski taslaklardaki AI
+    # önerileri ya da elle yazılan not batch'i reddettirir); gerçek link (http…) kalır.
+    link_idler = {int(o["id"]) for o in katalog.kategori_ozellikleri(int(form["kategori_id"]))
+                  if o.get("id") and _LINK_ISTEYEN_OZELLIK.search(o.get("ad") or "")}
+    ortak_ozellikler = [
+        s for s in ortak_ozellikler
+        if not (s.get("attributeId") and int(s["attributeId"]) in link_idler
+                and not str(s.get("customAttributeValue") or "").startswith("http"))]
 
     # Zorunlu özellik güvencesi: eksikler otomatik tamamlanır (Web Color renk
     # bazlı eşlenir); tamamlanamayan kalırsa batch'e gitmeden hata verilir.

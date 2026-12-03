@@ -54,3 +54,12 @@ değil: gonderildi". Kök: batch COMPLETED gelince reddedilen varyant (hatali > 
 - _yukle_worker: hatali > 0 ise Trendyol "tamam" sayılmaz, yeniden gönderilir.
 - _trendyol_gonder: tekrar denemede yalnız önceki batch'in reddettiği barkodlar gider.
 Test: test_trendyol_tekrar_denemede_yalniz_reddedilen_barkodlar_gider (18 geçti).
+
+## 2026-12-03 — Link isteyen özellikler gönderim anında ayıklanıyor
+
+040, 041, 036 üst üste aynı retle düştü: deploy'dan önce üretilmiş taslaklarda AI'nın yazdığı
+"Kullanım Talimatı" / "Paket Görseli" metni duruyordu ve elle silme adımı atlanıyordu.
+Fix (`urun_yukleme/routes.py` `_trendyol_gonder`): kategori özelliklerinden adı
+`_LINK_ISTEYEN_OZELLIK` desenine uyanların düz metin değeri gönderimden çıkarılır (http ile
+başlayan gerçek link kalır). Elle silmeye gerek kalmadı; eski taslaklar da düzelir.
+Trendyol kimlikleri (Stiletto): 1324 Kullanım Talimatı, 1244/1245 Paket Görseli.
