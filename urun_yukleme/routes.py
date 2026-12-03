@@ -1055,6 +1055,18 @@ def motor():
         return jsonify({"success": False, "error": "Motor ayarı kaydedilemedi/okunamadı."}), 500
 
 
+@urun_yukleme_bp.route("/urun-yukleme/api/motor-dene", methods=["POST"])
+@roles_required("admin")
+def motor_dene():
+    """Kayıtlı motor + modeli küçük bir çağrıyla dener (yanlış/kalkmış model adı kayıt anında görünsün)."""
+    from . import ai_metin  # uç adıyla çakışmasın diye modül olarak
+    try:
+        return jsonify({"success": True, **ai_metin.motor_dene()})
+    except Exception as e:
+        logger.error("[URUN] motor denemesi: %s", e, exc_info=True)
+        return jsonify({"success": False, "error": "Motor denenemedi."}), 500
+
+
 @urun_yukleme_bp.route("/urun-yukleme/api/talimat", methods=["GET", "POST"])
 @roles_required("admin")
 def talimat():

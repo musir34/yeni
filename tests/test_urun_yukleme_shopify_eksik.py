@@ -368,3 +368,11 @@ def test_urun_ac_varyantlari_beden_sirasiyla_gonderir(sahte, monkeypatch):
     assert sira == [("35", "Siyah"), ("35,5", "Gri"), ("35,5", "Siyah"), ("36", "Siyah")]
     assert [v["name"] for v in girdi["productOptions"][1]["values"]] == ["35", "35,5", "36"]
     assert "uyari" not in sonuc   # sahte üründe sıra zaten doğru → sıralama çağrısı gerekmedi
+
+
+def test_claude_hata_mesaji_nedeni_stdout_jsonundan_alir():
+    from urun_yukleme.ai_metin import _claude_hata_mesaji
+    stdout = '{"is_error": true, "api_error_status": 404, "result": "There\'s an issue with the selected model (claude-fable-5.2)."}'
+    assert "claude-fable-5.2" in _claude_hata_mesaji(stdout, "")
+    assert _claude_hata_mesaji("", "kota doldu") == "kota doldu"
+    assert _claude_hata_mesaji("", "") == "bilinmeyen hata"

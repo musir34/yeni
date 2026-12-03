@@ -261,6 +261,24 @@ def _codex_ciktisi_coz(stdout: str) -> tuple[str, str | None]:
     return cevap.strip(), thread_id
 
 
+def _codex_hata_mesaji(stdout: str) -> str:
+    """codex --json çıktısındaki son 'error' olayının mesajı (yoksa ''). Asıl neden
+    (ör. model desteklenmiyor) buradadır; stderr yalnız MCP/stdin gürültüsü taşır."""
+    mesaj = ""
+    for satir in (stdout or "").splitlines():
+        try:
+            olay = json.loads(satir)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(olay, dict) and olay.get("type") == "error":
+            mesaj = str(olay.get("message") or "")
+    try:  # mesaj bazen iç içe JSON: {"error": {"message": ...}}
+        mesaj = str(json.loads(mesaj)["error"]["message"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        pass
+    return mesaj[:500]
+
+
 def _codex_calistir(soru: str, sistem_prompt: str, timeout_sn: int,
                     resume_session_id: str | None = None,
                     cwd: Path | None = None,
@@ -330,7 +348,8 @@ def _codex_calistir(soru: str, sistem_prompt: str, timeout_sn: int,
             sonuc.returncode, bool(resume_session_id),
             (sonuc.stderr or "")[:500], (sonuc.stdout or "")[:500],
         )
-        detay = (sonuc.stderr or "").strip() or (sonuc.stdout or "").strip()[:500]
+        detay = (_codex_hata_mesaji(sonuc.stdout) or (sonuc.stderr or "").strip()
+                 or (sonuc.stdout or "").strip()[:500])
         return {"ok": False, "session_id": None,
                 "hata": f"Asistan hatası: {detay or 'bilinmeyen hata'}"}
 

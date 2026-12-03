@@ -427,8 +427,9 @@ Alt Taban: Kaymaz taban</textarea>
   });
 
   // --- AI motoru + model seçimi (kalıcı; motor_ayar 'urun' alanı)
-  const MODEL_ONERILERI = { claude: ["opus", "sonnet", "claude-fable-5"],
-                            codex: ["gpt-5.2", "gpt-5.5", "gpt-5.6", "gpt-5.1-codex-max", "gpt-5.1-codex-mini"] };
+  // Kısa adlar (opus/sonnet/fable) CLI güncellendikçe yeni sürüme gider; tam kimlikler eskiyebilir.
+  const MODEL_ONERILERI = { claude: ["opus", "sonnet", "fable", "claude-fable-5-2"],
+                            codex: ["gpt-5.5", "gpt-5.1-codex-max", "gpt-5.1-codex-mini"] };
   const S_motor = { claude_model: "", codex_model: "" };
   function motorArayuzu(d) {
     $("uyMotor").value = d.motor;
@@ -450,8 +451,18 @@ Alt Taban: Kaymaz taban</textarea>
       const d = await getJSON("/urun-yukleme/api/motor", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(govde) });
       motorArayuzu(d);
-      $("uyMotorDurum").textContent = "Kaydedildi ✓";
-      setTimeout(() => { $("uyMotorDurum").textContent = ""; }, 2500);
+      // Model adı elle yazılıyor: kayıttan sonra küçük bir çağrıyla denenir, sonuç burada kalır.
+      const durum = $("uyMotorDurum");
+      durum.className = "text-muted";
+      durum.textContent = "Kaydedildi ✓ — motor deneniyor…";
+      try {
+        const t = await getJSON("/urun-yukleme/api/motor-dene", { method: "POST" });
+        durum.className = t.ok ? "text-success" : "text-danger";
+        durum.textContent = t.ok ? "Kaydedildi ✓ — motor çalışıyor" : "Motor çalışmıyor: " + t.mesaj;
+      } catch (e) {
+        durum.className = "text-danger";
+        durum.textContent = "Kaydedildi, ama motor denenemedi: " + e.message;
+      }
     } catch (e) { alert("Motor ayarı kaydedilemedi: " + e.message); }
   });
 

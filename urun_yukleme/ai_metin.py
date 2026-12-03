@@ -287,13 +287,31 @@ Aşağıdaki {adet} fotoğrafı Read aracıyla SIRAYLA aç ve her biri için ALT
     return altlar
 
 
+def _claude_hata_mesaji(stdout: str, stderr: str) -> str:
+    """Başarısız claude çağrısının nedeni. --output-format json'da neden stdout'taki
+    JSON'un 'result' alanındadır (ör. geçersiz model, oturum düşmüş); stderr çoğu kez boş."""
+    try:
+        veri = json.loads(stdout or "")
+        if isinstance(veri, dict) and veri.get("result"):
+            return str(veri["result"])[:300]
+    except json.JSONDecodeError:
+        pass
+    return ((stderr or "").strip() or (stdout or "").strip() or "bilinmeyen hata")[:300]
+
+
 def _claude_calistir(prompt: str, gorsel_var: bool, kurallar: str = KURALLAR) -> str | None:
+    return _claude_ham(prompt, gorsel_var, kurallar, TIMEOUT_SN)[0]
+
+
+def _claude_ham(prompt: str, gorsel_var: bool, kurallar: str,
+                timeout_sn: int) -> tuple[str | None, str | None]:
+    """(cevap, hata) döner; biri her zaman None."""
     from ai_asistan.blueprint import _claude_bin, BASE_DIR as AI_ASISTAN_DIR, CLAUDE_MODEL
 
     claude_bin = _claude_bin()
     if not claude_bin:
         logger.warning("[URUN-AI] claude binary bulunamadı")
-        return None
+        return None, "Sunucuda claude programı bulunamadı."
     env = {k: v for k, v in os.environ.items()
            if not (k.startswith("ANTHROPIC")
                    or (k.startswith("CLAUDE") and k not in ("CLAUDE_BIN", "CLAUDE_CODE_OAUTH_TOKEN")))}
@@ -309,18 +327,39 @@ def _claude_calistir(prompt: str, gorsel_var: bool, kurallar: str = KURALLAR) ->
         cmd += ["--allowedTools", "Read"]  # görselleri açıp bakabilsin
     try:
         sonuc = subprocess.run(cmd, cwd=str(AI_ASISTAN_DIR), env=env,
-                               capture_output=True, text=True, timeout=TIMEOUT_SN)
+                               capture_output=True, text=True, timeout=timeout_sn)
     except (subprocess.TimeoutExpired, OSError) as e:
         logger.warning("[URUN-AI] claude çalıştırılamadı: %s", e)
-        return None
+        return None, f"Claude çalıştırılamadı: {e}"
     if sonuc.returncode != 0:
-        logger.warning("[URUN-AI] claude hata: %s", (sonuc.stderr or "")[:300])
-        return None
+        hata = _claude_hata_mesaji(sonuc.stdout, sonuc.stderr)
+        logger.warning("[URUN-AI] claude hata (model=%s): %s", model, hata)
+        return None, hata
     try:
         data = json.loads(sonuc.stdout)
-        return (data.get("result") or data.get("text") or "").strip() or None
+        cevap = (data.get("result") or data.get("text") or "").strip()
     except (json.JSONDecodeError, AttributeError):
-        return (sonuc.stdout or "").strip() or None
+        cevap = (sonuc.stdout or "").strip()
+    return (cevap, None) if cevap else (None, "Claude boş cevap döndü.")
+
+
+DENEME_TIMEOUT_SN = 90  # gunicorn --timeout 120'nin altında kalmalı
+
+
+def motor_dene() -> dict:
+    """Kayıtlı motor + modeli küçük bir çağrıyla dener: {"ok": bool, "mesaj": str}.
+    Model adı elle yazıldığı için (yeni modeller sık çıkıyor) kayıt anında doğrulanır."""
+    from ai_asistan.motor_ayar import aktif_motor, codex_model
+    from ai_asistan.blueprint import _codex_calistir, BASE_DIR as AI_ASISTAN_DIR
+
+    soru, kural = "Yalnızca 'tamam' yaz.", "Tek kelimeyle cevap ver."
+    if aktif_motor(ALAN) != "codex":
+        cevap, hata = _claude_ham(soru, False, kural, DENEME_TIMEOUT_SN)
+    else:
+        sonuc = _codex_calistir(soru, kural, DENEME_TIMEOUT_SN, cwd=AI_ASISTAN_DIR,
+                                model=codex_model(ALAN))
+        cevap, hata = (sonuc["cevap"], None) if sonuc["ok"] else (None, sonuc.get("hata"))
+    return {"ok": bool(cevap), "mesaj": "Çalışıyor" if cevap else (hata or "Motor boş cevap döndü.")}
 
 
 def _run_ai(prompt: str, gorsel_var: bool, kurallar: str = KURALLAR) -> str | None:
