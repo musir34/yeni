@@ -54,7 +54,7 @@
         <div class="col-md">
             <div class="card text-white bg-warning h-100">
                 <div class="card-body">
-                    <h6 class="opacity-75 mb-1">Shopify Daha Pahalı</h6>
+                    <h6 class="opacity-75 mb-1">Site Pahalı (düşecek)</h6>
                     <h2 id="statShopHigher" class="mb-0">—</h2>
                 </div>
             </div>
@@ -62,7 +62,7 @@
         <div class="col-md">
             <div class="card text-white bg-danger h-100">
                 <div class="card-body">
-                    <h6 class="opacity-75 mb-1">Trendyol Daha Pahalı</h6>
+                    <h6 class="opacity-75 mb-1">Site Ucuz (yükselecek)</h6>
                     <h2 id="statTyHigher" class="mb-0">—</h2>
                 </div>
             </div>
@@ -96,9 +96,9 @@
                 <label class="form-label mb-1 small">Durum (en kötü)</label>
                 <select id="selectStatus" class="form-select form-select-sm">
                     <option value="">Tümü</option>
-                    <option value="shopify_higher">Shopify pahalı</option>
-                    <option value="trendyol_higher">Trendyol pahalı</option>
-                    <option value="equal">Aynı</option>
+                    <option value="shopify_higher">Site pahalı</option>
+                    <option value="trendyol_higher">Site ucuz</option>
+                    <option value="equal">Hedefte</option>
                     <option value="only_shopify">Sadece Shopify</option>
                     <option value="only_trendyol">Sadece Trendyol</option>
                 </select>
@@ -116,7 +116,7 @@
                 <button id="btnSyncAll" class="btn btn-outline-primary" disabled>
                     <i class="bi bi-arrow-repeat"></i> Tümünü eşitle
                 </button>
-                <span class="text-muted small">Shopify satış fiyatlarını paneldeki Trendyol fiyatlarına eşitler. Tümü, filtre dışında kalan modelleri de kapsar.</span>
+                <span class="text-muted small">Shopify satış fiyatını hedefe (Trendyol'da müşterinin gördüğü fiyat − 100 TL, taban 649,90) çeker; site pahalıysa düşürür, ucuzsa yükseltir. Tümü, filtre dışında kalan modelleri de kapsar.</span>
             </div>
             <div id="syncResult" class="alert mt-3 mb-0" role="status" aria-live="polite" style="display:none; white-space:pre-line;"></div>
         </div>
@@ -145,7 +145,8 @@
                             <th>Ürün</th>
                             <th class="text-end">Varyant</th>
                             <th class="text-end">Shopify (TL)</th>
-                            <th class="text-end">Trendyol (TL)</th>
+                            <th class="text-end">Trendyol müşteri (TL)</th>
+                            <th class="text-end">Hedef (TL)</th>
                             <th class="text-end">Max Fark %</th>
                             <th>Durum</th>
                         </tr>
@@ -171,9 +172,9 @@
     var dataLoaded = false;
 
     var STATUS_BADGE = {
-        equal: ['Aynı', 'bg-success'],
-        shopify_higher: ['Shopify pahalı', 'bg-warning text-dark'],
-        trendyol_higher: ['Trendyol pahalı', 'bg-danger'],
+        equal: ['Hedefte', 'bg-success'],
+        shopify_higher: ['Site pahalı', 'bg-warning text-dark'],
+        trendyol_higher: ['Site ucuz', 'bg-danger'],
         only_shopify: ['Sadece Shopify', 'bg-info text-dark'],
         only_trendyol: ['Sadece Trendyol', 'bg-secondary'],
         unknown: ['?', 'bg-light text-dark'],
@@ -234,6 +235,7 @@
                 '<td class="text-end text-muted small">' + escapeHtml(v.variant_title || '') + '</td>' +
                 '<td class="text-end">' + fmt(v.shopify_price) + '</td>' +
                 '<td class="text-end">' + fmt(v.trendyol_price) + '</td>' +
+                '<td class="text-end">' + fmt(v.target_price) + '</td>' +
                 '<td class="text-end ' + dcls + '">' + (v.diff_percent === null ? '<span class="text-muted">—</span>' : (v.diff_percent.toFixed(2) + '%')) + '</td>' +
                 '<td><span class="badge ' + badge[1] + '">' + badge[0] + '</span></td>' +
             '</tr>';
@@ -260,6 +262,7 @@
                 '<td class="text-end"><span class="badge bg-light text-dark">' + g.variant_count + '</span></td>' +
                 '<td class="text-end">' + fmtRange(g.shopify_price_range) + '</td>' +
                 '<td class="text-end">' + fmtRange(g.trendyol_price_range) + '</td>' +
+                '<td class="text-end">' + fmtRange(g.target_price_range) + '</td>' +
                 '<td class="text-end fw-bold ' + diffCls(g.max_abs_diff_percent === 0 ? 0 : (g.worst_status === 'trendyol_higher' ? -1 : 1)) + '">' +
                     (g.max_abs_diff_percent ? g.max_abs_diff_percent.toFixed(2) + '%' : '—') +
                 '</td>' +
@@ -273,7 +276,7 @@
             return headerRow + detail;
         }).join('');
 
-        tbody.innerHTML = html || '<tr><td colspan="9" class="text-center text-muted p-4">Sonuç bulunamadı.</td></tr>';
+        tbody.innerHTML = html || '<tr><td colspan="10" class="text-center text-muted p-4">Sonuç bulunamadı.</td></tr>';
         document.getElementById('resultCount').textContent = filtered.length + ' model / ' + totalVariants + ' varyant gösteriliyor';
 
         Array.from(tbody.querySelectorAll('.model-select')).forEach(function (checkbox) {
@@ -372,7 +375,7 @@
         } finally {
             syncing = false;
             var message = completed + ' / ' + codes.length + ' model işlendi. ' +
-                totals.updated + ' varyant eşitlendi, ' + totals.unchanged + ' zaten aynı, ' +
+                totals.updated + ' varyant güncellendi, ' + totals.unchanged + ' zaten hedefte, ' +
                 totals.skipped + ' atlandı, ' + totals.failed + ' güncelleme doğrulanamadı.';
             if (totals.skipped) message += '\nAtlananlar: geçerli Trendyol fiyatı veya Shopify varyantı bulunamayan ürünler.';
             if (errors.length) message += '\n' + errors.slice(0, 8).join('\n') + (errors.length > 8 ? '\nDiğer hata sayısı: ' + (errors.length - 8) : '');

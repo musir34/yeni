@@ -715,6 +715,21 @@ def schedule_jobs():
         next_run_time=now + timedelta(minutes=10)  # İlk çalışma 10 dk sonra
     )
 
+    # >>> Shopify fiyat takibi: site fiyatı = Trendyol müşteri fiyatı − 100 TL (15 dakikada bir)
+    def _shopify_price_follow_job():
+        with app.app_context():
+            from shopify_site.shopify_price_compare import price_compare_service
+            if price_compare_service.is_configured():
+                price_compare_service.follow_trendyol_prices()
+
+    _add_job_safe(
+        _shopify_price_follow_job,
+        trigger='interval',
+        id="shopify_price_follow",
+        minutes=15,
+        next_run_time=now + timedelta(minutes=12)
+    )
+
     # >>> Stoksuz bekleyen siparişler — günlük hatırlatma maili (her gün 09:00)
     def _stock_shortage_reminder_job():
         with app.app_context():

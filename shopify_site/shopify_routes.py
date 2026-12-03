@@ -501,7 +501,7 @@ def price_compare_api():
 @login_required
 @check_shopify_config
 def price_compare_sync():
-    """Seçilen modelin Shopify satış fiyatlarını Trendyol fiyatlarına eşitle."""
+    """Seçilen modelin Shopify satış fiyatlarını hedef fiyata (Trendyol − 100 TL) çek."""
     payload = request.get_json(silent=True)
     model_code = payload.get("model_code") if isinstance(payload, dict) else None
     if not isinstance(model_code, str) or not model_code.strip():
@@ -510,7 +510,7 @@ def price_compare_sync():
         result = price_compare_service.sync_model_prices(model_code)
         if result.get("updated"):
             log_user_action("UPDATE", {
-                "işlem_açıklaması": f"{model_code}: {result['updated']} Shopify varyantının fiyatı Trendyol ile eşitlendi",
+                "işlem_açıklaması": f"{model_code}: {result['updated']} Shopify varyantının fiyatı Trendyol − 100 TL'ye çekildi",
                 "sayfa": "Shopify Fiyat Karşılaştırma",
             })
         return jsonify(result)
@@ -540,9 +540,9 @@ def price_compare_export():
     groups = result.get("groups", [])
 
     status_label = {
-        "equal": "Aynı",
-        "shopify_higher": "Shopify daha pahalı",
-        "trendyol_higher": "Trendyol daha pahalı",
+        "equal": "Hedefte",
+        "shopify_higher": "Site pahalı (düşecek)",
+        "trendyol_higher": "Site ucuz (yükselecek)",
         "only_shopify": "Sadece Shopify'da fiyat",
         "only_trendyol": "Sadece Trendyol'da fiyat",
     }
@@ -551,7 +551,7 @@ def price_compare_export():
     output.write("﻿")  # Excel UTF-8 BOM
     writer = csv.writer(output, delimiter=";")
     writer.writerow(["Model Kodu", "Ürün", "Barkod", "Renk", "Beden",
-                     "Shopify Fiyat (TL)", "Trendyol Fiyat (TL)",
+                     "Shopify Fiyat (TL)", "Trendyol Fiyat (TL)", "Hedef Fiyat (TL)",
                      "Fark (TL)", "Fark (%)", "Durum"])
     for g in groups:
         for v in g.get("variants", []):
@@ -563,6 +563,7 @@ def price_compare_export():
                 v.get("size", ""),
                 f"{v['shopify_price']:.2f}" if v["shopify_price"] is not None else "",
                 f"{v['trendyol_price']:.2f}" if v["trendyol_price"] is not None else "",
+                f"{v['target_price']:.2f}" if v["target_price"] is not None else "",
                 f"{v['diff']:.2f}" if v["diff"] is not None else "",
                 f"{v['diff_percent']:.2f}" if v["diff_percent"] is not None else "",
                 status_label.get(v["status"], v["status"]),

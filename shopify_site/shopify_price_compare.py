@@ -23,6 +23,8 @@ class PriceCompareService:
     """Shopify ↔ Trendyol satış fiyatı karşılaştırma servisi."""
 
     VARIANTS_PAGE_SIZE = 250
+    TRENDYOL_PAGE_SIZE = 100
+    AUTO_MAX_CHANGE_RATIO = 0.3  # otomatik iş tek seferde varyantların en çok %30'unu değiştirir
 
     PRICE_SYNC_QUERY = """
     query GetPriceSyncVariants($ids: [ID!]!) {
@@ -127,10 +129,76 @@ class PriceCompareService:
     # ─────────────────────────────────────────────────────────────
     # Karşılaştırma
     # ─────────────────────────────────────────────────────────────
+    def fetch_trendyol_prices(self, model_code: Optional[str] = None) -> Dict[str, Decimal]:
+        """barkod → müşterinin Trendyol'da gördüğü fiyat (canlı; indirim açıkken satış fiyatından düşük).
+
+        Satışta olmayan bedende indirim görünmez; aynı ilanın bedenleri sitede farklı fiyata
+        düşmesin diye ilandaki satıştaki bedenlerin en düşük fiyatı ilanın tüm bedenlerine uygulanır.
+        """
+        import base64
+        import requests
+        from trendyol_api import API_KEY, API_SECRET, SUPPLIER_ID
+
+        url = f"https://apigw.trendyol.com/integration/product/sellers/{SUPPLIER_ID}/products/approved"
+        headers = {
+            "Authorization": "Basic " + base64.b64encode(f"{API_KEY}:{API_SECRET}".encode()).decode(),
+            "User-Agent": f"{SUPPLIER_ID} - SelfIntegration",
+            "storeFrontCode": "TR",
+        }
+        prices: Dict[str, Decimal] = {}
+        page = 0
+        while True:
+            params: Dict[str, Any] = {"page": page, "size": self.TRENDYOL_PAGE_SIZE}
+            if model_code:
+                params["productMainId"] = model_code
+            resp = requests.get(url, headers=headers, params=params, timeout=self.config.TIMEOUT)
+            resp.raise_for_status()
+            data = resp.json()
+            for content in data.get("content") or []:
+                seen = {}
+                for variant in content.get("variants") or []:
+                    price = variant.get("price") or {}
+                    amount = _to_money(price.get("priceSeenByCustomer") or price.get("salePrice"))
+                    if variant.get("barcode") and amount is not None and amount > 0:
+                        seen[variant["barcode"]] = (amount, bool(variant.get("onSale")))
+                on_sale = [amount for amount, selling in seen.values() if selling]
+                for barcode, (amount, _) in seen.items():
+                    prices[barcode] = min(on_sale) if on_sale else amount
+            page += 1
+            if page >= (data.get("totalPages") or 1):
+                return prices
+
+    def follow_trendyol_prices(self) -> Dict[str, Any]:
+        """Zamanlanmış iş: tüm modellerde site fiyatını Trendyol müşteri fiyatı − 100 TL'ye çeker.
+
+        Koruma: tek çalışmada varyantların AUTO_MAX_CHANGE_RATIO'dan fazlası değişecekse hiçbir şey
+        yazmaz (bozuk veri ya da ilk kurulum); o durumda sayfadan elle eşitlenir.
+        """
+        live = self.fetch_trendyol_prices()
+        report = self.compare(only_differences=False, live=live)
+        by_status = report["summary"]["by_status"]
+        changing = by_status.get("shopify_higher", 0) + by_status.get("trendyol_higher", 0)
+        result = {"success": True, "blocked": False, "changing": changing, "updated": 0, "failed": 0, "errors": []}
+        if changing > report["summary"]["total"] * self.AUTO_MAX_CHANGE_RATIO:
+            result.update(success=False, blocked=True)
+            logger.warning("Fiyat takibi durduruldu: %s / %s varyant değişecekti; sayfadan elle eşitleyin.",
+                           changing, report["summary"]["total"])
+            return result
+        for model_code in report["model_codes"] if changing else []:
+            synced = self.sync_model_prices(model_code, live)
+            result["updated"] += synced["updated"]
+            result["failed"] += synced["failed"]
+            result["errors"].extend(synced["errors"])
+        result["success"] = result["failed"] == 0
+        if result["updated"] or result["failed"]:
+            logger.info("Fiyat takibi: %s varyant güncellendi, %s başarısız.", result["updated"], result["failed"])
+        return result
+
     def compare(
         self,
         only_differences: bool = True,
         min_diff_percent: float = 0.0,
+        live: Optional[Dict[str, Decimal]] = None,
     ) -> Dict[str, Any]:
         """
         Eşleşmiş varyantları model koduna (Product.product_main_id) göre grupla
@@ -180,6 +248,9 @@ class PriceCompareService:
             for p in Product.query.filter(Product.barcode.in_(barcodes)).all()
         }
 
+        if live is None:
+            live = self.fetch_trendyol_prices()
+
         # Shopify fiyatlarını canlı çek
         shopify_prices = self.fetch_variant_prices()
 
@@ -191,18 +262,22 @@ class PriceCompareService:
             shopify_price = sp["price"] if sp else None
 
             product = products.get(m.barcode)
-            trendyol_price = float(product.sale_price) if product and product.sale_price else None
+            # Canlı müşteri fiyatı; Trendyol'dan gelmeyen barkodda paneldeki satış fiyatı.
+            source = live.get(m.barcode) or (product.sale_price if product else None)
+            trendyol_price = float(source) if source else None
+            target = _target_price(source)
+            target_price = float(target) if target is not None else None
 
             if shopify_price is None and trendyol_price is None:
                 continue
 
+            # Fark, Trendyol fiyatına değil hedef fiyata (Trendyol − 100 TL) göre hesaplanır.
             diff = None
             diff_percent = None
             status = "unknown"
-            if shopify_price is not None and trendyol_price is not None:
-                diff = round(shopify_price - trendyol_price, 2)
-                base = trendyol_price if trendyol_price > 0 else shopify_price
-                diff_percent = round((diff / base) * 100, 2) if base else 0.0
+            if shopify_price is not None and target_price is not None:
+                diff = round(shopify_price - target_price, 2)
+                diff_percent = round((diff / target_price) * 100, 2)
                 if abs(diff) < 0.01:
                     status = "equal"
                 elif diff > 0:
@@ -240,6 +315,7 @@ class PriceCompareService:
                 "shopify_variant_id": m.shopify_variant_id,
                 "shopify_price": shopify_price,
                 "trendyol_price": trendyol_price,
+                "target_price": target_price,
                 "diff": diff,
                 "diff_percent": diff_percent,
                 "status": status,
@@ -253,6 +329,7 @@ class PriceCompareService:
         for g in groups.values():
             sh_prices = [v["shopify_price"] for v in g["variants"] if v["shopify_price"] is not None]
             ty_prices = [v["trendyol_price"] for v in g["variants"] if v["trendyol_price"] is not None]
+            tg_prices = [v["target_price"] for v in g["variants"] if v["target_price"] is not None]
             diffs = [v["diff_percent"] for v in g["variants"] if v["diff_percent"] is not None]
             max_abs = max((abs(d) for d in diffs), default=0.0)
             has_diff = any(v["status"] != "equal" for v in g["variants"])
@@ -265,6 +342,7 @@ class PriceCompareService:
             g["variant_count"] = len(g["variants"])
             g["shopify_price_range"] = [min(sh_prices), max(sh_prices)] if sh_prices else [None, None]
             g["trendyol_price_range"] = [min(ty_prices), max(ty_prices)] if ty_prices else [None, None]
+            g["target_price_range"] = [min(tg_prices), max(tg_prices)] if tg_prices else [None, None]
             g["max_abs_diff_percent"] = round(max_abs, 2)
             g["worst_status"] = next((s for s in STATUS_PRIORITY if g["status_summary"].get(s)), "equal")
 
@@ -285,8 +363,11 @@ class PriceCompareService:
             "model_codes": sorted(groups),
         }
 
-    def sync_model_prices(self, model_code: str) -> Dict[str, Any]:
-        """Bir modelin eşleşmiş Shopify varyantlarını paneldeki Trendyol fiyatına eşitle."""
+    def sync_model_prices(self, model_code: str, live: Optional[Dict[str, Decimal]] = None) -> Dict[str, Any]:
+        """Bir modelin eşleşmiş Shopify varyantlarını hedef fiyata (Trendyol müşteri fiyatı − 100 TL, taban 649,90) çek.
+
+        Site Trendyol'u izler: fiyat hedeften farklıysa (pahalı ya da ucuz) hedefe yazılır.
+        """
         from models import Product, ShopifyMapping
         from sqlalchemy import or_
 
@@ -305,11 +386,13 @@ class PriceCompareService:
             result["errors"].append("Bu model için eşleşmiş ürün bulunamadı.")
             return result
 
-        # Fiyat istemciden alınmaz; her model işlenirken veritabanından okunur.
+        # Fiyat istemciden alınmaz; Trendyol'dan canlı okunur, gelmeyen barkodda veritabanındaki kullanılır.
+        if live is None:
+            live = {} if model_code == "(model kodu yok)" else self.fetch_trendyol_prices(model_code)
         targets = {}
         for mapping in mappings:
-            price = _to_money(products[mapping.barcode].sale_price)
-            if price is None or price <= 0:
+            price = _target_price(live.get(mapping.barcode) or products[mapping.barcode].sale_price)
+            if price is None:
                 result["skipped"] += 1
                 continue
             targets[mapping.shopify_variant_id] = price
@@ -368,6 +451,18 @@ def _to_money(val: Any) -> Optional[Decimal]:
         return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if amount.is_finite() else None
     except (InvalidOperation, ValueError, TypeError):
         return None
+
+
+PRICE_OFFSET = Decimal("100")    # site fiyatı = Trendyol müşteri fiyatı − 100 TL
+PRICE_FLOOR = Decimal("649.90")  # site fiyatı bunun altına inmez
+
+
+def _target_price(val: Any) -> Optional[Decimal]:
+    """Trendyol satış fiyatından sitenin hedef fiyatı; geçersiz fiyatta None."""
+    price = _to_money(val)
+    if price is None or price <= 0:
+        return None
+    return max(price - PRICE_OFFSET, PRICE_FLOOR)
 
 
 def _to_float(val: Any) -> Optional[float]:

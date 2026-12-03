@@ -31,7 +31,7 @@ def app(monkeypatch):
         db.session.remove()
 
 
-def seed(barcode, model="0110", price=100, variant=None):
+def seed(barcode, model="0110", price=1000, variant=None):
     variant = variant or f"gid://shopify/ProductVariant/{barcode}"
     db.session.add(Product(barcode=barcode, product_main_id=model, sale_price=price, quantity=7))
     db.session.add(ShopifyMapping(barcode=barcode, shopify_variant_id=variant, shopify_inventory_item_id="inventory-" + barcode))
@@ -39,7 +39,8 @@ def seed(barcode, model="0110", price=100, variant=None):
     return variant
 
 
-def mock_shopify(monkeypatch, service, nodes, responses=None):
+def mock_shopify(monkeypatch, service, nodes, responses=None, live=None):
+    monkeypatch.setattr(service, "fetch_trendyol_prices", lambda model_code=None: live or {})
     mutations = []
     reads = []
     responses = responses or {}
@@ -61,13 +62,13 @@ def mock_shopify(monkeypatch, service, nodes, responses=None):
     return mutations, reads
 
 
-def node(variant, product="product-1", price="200.00"):
+def node(variant, product="product-1", price="2000.00"):
     return {"id": variant, "price": price, "product": {"id": product}}
 
 
 def test_selected_model_updates_each_variant_to_its_own_price(app, monkeypatch):
-    v1 = seed("a", price=123.45)
-    v2 = seed("b", price=234.56)
+    v1 = seed("a", price=1123.45)
+    v2 = seed("b", price=1234.56)
     other = seed("c", model="0115", price=900)
     unmapped = Product(barcode="unmapped", product_main_id="0110", sale_price=50)
     db.session.add(unmapped)
@@ -79,11 +80,68 @@ def test_selected_model_updates_each_variant_to_its_own_price(app, monkeypatch):
     result = service.sync_model_prices("0110")
     assert result == {"success": True, "updated": 2, "unchanged": 0, "skipped": 0, "failed": 0, "errors": []}
     assert {c["productId"] for c in calls} == {"product-1", "product-2"}
-    assert {v["id"]: v["price"] for c in calls for v in c["variants"]} == {v1: "123.45", v2: "234.56"}
+    assert {v["id"]: v["price"] for c in calls for v in c["variants"]} == {v1: "1023.45", v2: "1134.56"}
     assert other not in reads[0]
     assert all(set(v) == {"id", "price"} for c in calls for v in c["variants"])
     assert db.session.get(Product, "a").quantity == 7
-    assert db.session.get(Product, "a").sale_price == 123.45
+    assert db.session.get(Product, "a").sale_price == 1123.45
+
+
+def test_target_is_trendyol_minus_100_floored_in_both_directions(app, monkeypatch):
+    lowered = seed("a", price=1999.90)
+    floored = seed("b", price=700)
+    cheaper = seed("c", price=1999.90)
+    service = PriceCompareService()
+    calls, _ = mock_shopify(monkeypatch, service, {
+        lowered: node(lowered, price="1999.90"), floored: node(floored, price="700.00"),
+        cheaper: node(cheaper, price="1500.00"),
+    })
+    result = service.sync_model_prices("0110")
+    assert (result["updated"], result["unchanged"]) == (3, 0)
+    assert {v["id"]: v["price"] for c in calls for v in c["variants"]} == {lowered: "1899.90", floored: "649.90", cheaper: "1899.90"}
+
+
+def test_live_customer_price_overrides_panel_price(app, monkeypatch):
+    from decimal import Decimal
+    variant = seed("a", price=2199.90)
+    service = PriceCompareService()
+    calls, _ = mock_shopify(monkeypatch, service, {variant: node(variant)}, live={"a": Decimal("2149.90")})
+    assert service.sync_model_prices("0110")["updated"] == 1
+    assert calls[0]["variants"][0]["price"] == "2049.90"
+
+
+def test_trendyol_fetch_uses_customer_price_and_spreads_on_sale_minimum(app, monkeypatch):
+    import requests
+    from decimal import Decimal
+
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"totalPages": 1, "content": [{"variants": [
+                {"barcode": "a", "onSale": True, "price": {"salePrice": 2199.9, "priceSeenByCustomer": 2149.9}},
+                {"barcode": "b", "onSale": False, "price": {"salePrice": 2199.9, "priceSeenByCustomer": 2199.9}},
+                {"barcode": "c", "onSale": False, "price": {"salePrice": 0}},
+            ]}, {"variants": [{"barcode": "d", "onSale": False, "price": {"salePrice": 999.9}}]}]}
+
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: Response())
+    assert PriceCompareService().fetch_trendyol_prices("099") == {
+        "a": Decimal("2149.90"), "b": Decimal("2149.90"), "d": Decimal("999.90"),
+    }
+
+
+@pytest.mark.parametrize("site_prices,blocked,updated", [
+    ({"a": 900, "b": 900, "c": 900, "d": 950}, False, 1),
+    ({"a": 950, "b": 950, "c": 900, "d": 900}, True, 0),
+])
+def test_follow_job_writes_small_changes_and_blocks_mass_changes(app, monkeypatch, site_prices, blocked, updated):
+    variants = {code: seed(code) for code in site_prices}
+    service = PriceCompareService()
+    calls, _ = mock_shopify(monkeypatch, service, {v: node(v, price=f"{site_prices[c]:.2f}") for c, v in variants.items()})
+    monkeypatch.setattr(service, "fetch_variant_prices", lambda: {
+        v: {"price": site_prices[c], "title": "", "product_title": ""} for c, v in variants.items()
+    })
+    result = service.follow_trendyol_prices()
+    assert (result["blocked"], result["updated"], len(calls)) == (blocked, updated, updated)
 
 
 @pytest.mark.parametrize("price", [None, 0, -5, float("nan"), float("inf"), 0.001])
@@ -99,13 +157,13 @@ def test_invalid_trendyol_prices_never_sent(app, monkeypatch, price):
 def test_equal_missing_and_duplicate_barcode_mappings(app, monkeypatch):
     equal = seed("a")
     missing = seed("b")
-    first = seed("c", price=321)
+    first = seed("c", price=1321)
     second = "gid://shopify/ProductVariant/second"
     db.session.add(ShopifyMapping(barcode="c", shopify_variant_id=second, shopify_inventory_item_id="second"))
     db.session.commit()
     service = PriceCompareService()
     calls, _ = mock_shopify(monkeypatch, service, {
-        equal: node(equal, price="100.00"), first: node(first), second: node(second, "product-2"),
+        equal: node(equal, price="900.00"), first: node(first), second: node(second, "product-2"),
     })
     result = service.sync_model_prices("0110")
     assert (result["updated"], result["unchanged"], result["skipped"]) == (2, 1, 1)
@@ -146,9 +204,10 @@ def test_all_models_include_groups_hidden_by_difference_filters(app, monkeypatch
     equal = seed("a")
     different = seed("b", model="0115")
     service = PriceCompareService()
+    monkeypatch.setattr(service, "fetch_trendyol_prices", lambda model_code=None: {})
     monkeypatch.setattr(service, "fetch_variant_prices", lambda: {
-        equal: {"price": 100, "title": "", "product_title": ""},
-        different: {"price": 105, "title": "", "product_title": ""},
+        equal: {"price": 900, "title": "", "product_title": ""},
+        different: {"price": 905, "title": "", "product_title": ""},
     })
     result = service.compare(only_differences=True, min_diff_percent=10)
     assert result["groups"] == []
@@ -178,11 +237,11 @@ def test_sync_endpoint_requires_explicit_model(app, monkeypatch, payload):
 
 
 def test_sync_endpoint_ignores_client_price_and_requires_login(app, monkeypatch):
-    variant = seed("a", price=345.67)
+    variant = seed("a", price=1345.67)
     calls, _ = mock_shopify(monkeypatch, shopify_routes.price_compare_service, {variant: node(variant)})
     response = app.test_client().post("/shopify/api/price-compare/sync", json={"model_code": "0110", "price": 1})
     assert response.json["updated"] == 1
-    assert calls[0]["variants"][0]["price"] == "345.67"
+    assert calls[0]["variants"][0]["price"] == "1245.67"
     app.config["LOGIN_DISABLED"] = False
     assert app.test_client().post("/shopify/api/price-compare/sync", json={"model_code": "0110"}).status_code == 401
     assert len(calls) == 1
