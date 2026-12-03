@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # Çok satan, fiyatla eritilecek modeller (Yusuf Mavi + Atölye)
 COK_SATAN_MODELLER = [
-    '9', '099', '0109', '0172', '0106', '0419', '017', '018', '020',
+    '9', '099', '0109', '0172', '0106', '0419', '017', '018', '020', '259',
 ]
 
 # Ağır giden modeller (üretim modu dışı, Alissa hariç)
@@ -90,7 +90,7 @@ def _bugunku_siparisler(modeller: list[str]) -> dict[str, set[str]]:
 def _grup_stoklari(modeller: list[str]) -> dict:
     """Verilen modellerin merkezi stoğunu model bazında toplar.
 
-    Dönüş: {'modeller': [{'kod', 'stok', 'bugun'}...] (liste sırası korunur), 'toplam': int,
+    Dönüş: {'modeller': [{'kod', 'stok', 'bugun'}...] (stoğa göre çoktan aza), 'toplam': int,
             'bugun_toplam': int (gruba bugün gelen benzersiz sipariş)}
     Hata → sıfırlar (anasayfa bu yüzden düşmez).
     """
@@ -107,6 +107,8 @@ def _grup_stoklari(modeller: list[str]) -> dict:
         stok = {}
     bugun = _bugunku_siparisler(modeller)
     liste = [{'kod': m, 'stok': stok.get(m, 0), 'bugun': len(bugun.get(m, ()))} for m in modeller]
+    # Stoğu çok olan üstte, 0 olanlar en altta; eşit stokta liste sırası korunur (sort kararlı)
+    liste.sort(key=lambda x: -x['stok'])
     bugun_toplam = len(set().union(*bugun.values()))
     return {'modeller': liste, 'toplam': sum(x['stok'] for x in liste), 'bugun_toplam': bugun_toplam}
 
