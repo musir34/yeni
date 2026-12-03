@@ -29,3 +29,11 @@ otomatik çalışma ve Trendyol kampanyasına katılım bilgisi sonraki aşama.
   Kapatmak için: `DISABLE_JOBS_IDS=shopify_price_follow`.
 - Kupon okunmuyor (Trendyol entegrasyon belgelerinde ucu yok). Ucuz model denetçi henüz yok.
 - Test: 28 geçti. Canlı okuma denendi (4.435 barkod); Shopify'a yazma denenmedi.
+
+## Ek (3 Aralık 2026, akşam): üstü çizili fiyat
+
+- Eşitleme artık `compareAtPrice` da yazar: Trendyol müşteri fiyatı (site fiyatının 100 TL üstü).
+  Hedef tabana takılıp müşteri fiyatından düşük kalmıyorsa (müşteri fiyatı ≤ 649,90) boşaltılır.
+- Neden: ilk eşitlemeden sonra 48 üründe (495 beden) eski üstü çizili fiyat satış fiyatının altında kaldı.
+- Otomatik iş artık fiyatı tutan modelleri de eşitlemeden geçirir (eskimiş üstü çizili fiyat için);
+  %30 koruması yalnız satış fiyatı değişimini sayar.

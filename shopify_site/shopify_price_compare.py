@@ -32,6 +32,7 @@ class PriceCompareService:
         ... on ProductVariant {
           id
           price
+          compareAtPrice
           product { id }
         }
       }
@@ -184,7 +185,8 @@ class PriceCompareService:
             logger.warning("Fiyat takibi durduruldu: %s / %s varyant değişecekti; sayfadan elle eşitleyin.",
                            changing, report["summary"]["total"])
             return result
-        for model_code in report["model_codes"] if changing else []:
+        # Fiyatı tutan varyantta üstü çizili fiyat eskimiş olabilir; her model eşitlemeden geçer.
+        for model_code in report["model_codes"]:
             synced = self.sync_model_prices(model_code, live)
             result["updated"] += synced["updated"]
             result["failed"] += synced["failed"]
@@ -390,12 +392,15 @@ class PriceCompareService:
         if live is None:
             live = {} if model_code == "(model kodu yok)" else self.fetch_trendyol_prices(model_code)
         targets = {}
+        compares = {}  # üstü çizili fiyat = Trendyol müşteri fiyatı; hedeften yüksek değilse boş
         for mapping in mappings:
-            price = _target_price(live.get(mapping.barcode) or products[mapping.barcode].sale_price)
+            source = _to_money(live.get(mapping.barcode) or products[mapping.barcode].sale_price)
+            price = _target_price(source)
             if price is None:
                 result["skipped"] += 1
                 continue
             targets[mapping.shopify_variant_id] = price
+            compares[mapping.shopify_variant_id] = source if source > price else None
 
         variant_ids = list(targets)
         pending = {}
@@ -409,15 +414,17 @@ class PriceCompareService:
                 if not node or not product_id:
                     result["skipped"] += 1
                     continue
-                if _to_money(node.get("price")) == targets[variant_id]:
+                compare = compares[variant_id]
+                if _to_money(node.get("price")) == targets[variant_id] and _to_money(node.get("compareAtPrice")) == compare:
                     result["unchanged"] += 1
                     continue
                 pending.setdefault(product_id, []).append({
                     "id": variant_id,
                     "price": format(targets[variant_id], ".2f"),
+                    "compareAtPrice": format(compare, ".2f") if compare is not None else None,
                 })
 
-        # Shopify aynı ürüne ait varyantları kabul eder; stok/compareAtPrice gönderilmez.
+        # Shopify aynı ürüne ait varyantları kabul eder; stok gönderilmez.
         for product_id, variants in pending.items():
             for start in range(0, len(variants), self.VARIANTS_PAGE_SIZE):
                 batch = variants[start:start + self.VARIANTS_PAGE_SIZE]

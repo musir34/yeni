@@ -62,8 +62,8 @@ def mock_shopify(monkeypatch, service, nodes, responses=None, live=None):
     return mutations, reads
 
 
-def node(variant, product="product-1", price="2000.00"):
-    return {"id": variant, "price": price, "product": {"id": product}}
+def node(variant, product="product-1", price="2000.00", compare=None):
+    return {"id": variant, "price": price, "compareAtPrice": compare, "product": {"id": product}}
 
 
 def test_selected_model_updates_each_variant_to_its_own_price(app, monkeypatch):
@@ -82,7 +82,8 @@ def test_selected_model_updates_each_variant_to_its_own_price(app, monkeypatch):
     assert {c["productId"] for c in calls} == {"product-1", "product-2"}
     assert {v["id"]: v["price"] for c in calls for v in c["variants"]} == {v1: "1023.45", v2: "1134.56"}
     assert other not in reads[0]
-    assert all(set(v) == {"id", "price"} for c in calls for v in c["variants"])
+    assert {v["id"]: v["compareAtPrice"] for c in calls for v in c["variants"]} == {v1: "1123.45", v2: "1234.56"}
+    assert all(set(v) == {"id", "price", "compareAtPrice"} for c in calls for v in c["variants"])
     assert db.session.get(Product, "a").quantity == 7
     assert db.session.get(Product, "a").sale_price == 1123.45
 
@@ -91,14 +92,17 @@ def test_target_is_trendyol_minus_100_floored_in_both_directions(app, monkeypatc
     lowered = seed("a", price=1999.90)
     floored = seed("b", price=700)
     cheaper = seed("c", price=1999.90)
+    below_floor = seed("d", price=600)
     service = PriceCompareService()
     calls, _ = mock_shopify(monkeypatch, service, {
         lowered: node(lowered, price="1999.90"), floored: node(floored, price="700.00"),
-        cheaper: node(cheaper, price="1500.00"),
+        cheaper: node(cheaper, price="1500.00"), below_floor: node(below_floor, price="600.00"),
     })
     result = service.sync_model_prices("0110")
-    assert (result["updated"], result["unchanged"]) == (3, 0)
-    assert {v["id"]: v["price"] for c in calls for v in c["variants"]} == {lowered: "1899.90", floored: "649.90", cheaper: "1899.90"}
+    assert (result["updated"], result["unchanged"]) == (4, 0)
+    sent = {v["id"]: (v["price"], v["compareAtPrice"]) for c in calls for v in c["variants"]}
+    assert sent == {lowered: ("1899.90", "1999.90"), floored: ("649.90", "700.00"),
+                    cheaper: ("1899.90", "1999.90"), below_floor: ("649.90", None)}
 
 
 def test_live_customer_price_overrides_panel_price(app, monkeypatch):
@@ -136,7 +140,7 @@ def test_trendyol_fetch_uses_customer_price_and_spreads_on_sale_minimum(app, mon
 def test_follow_job_writes_small_changes_and_blocks_mass_changes(app, monkeypatch, site_prices, blocked, updated):
     variants = {code: seed(code) for code in site_prices}
     service = PriceCompareService()
-    calls, _ = mock_shopify(monkeypatch, service, {v: node(v, price=f"{site_prices[c]:.2f}") for c, v in variants.items()})
+    calls, _ = mock_shopify(monkeypatch, service, {v: node(v, price=f"{site_prices[c]:.2f}", compare="1000.00") for c, v in variants.items()})
     monkeypatch.setattr(service, "fetch_variant_prices", lambda: {
         v: {"price": site_prices[c], "title": "", "product_title": ""} for c, v in variants.items()
     })
@@ -163,7 +167,7 @@ def test_equal_missing_and_duplicate_barcode_mappings(app, monkeypatch):
     db.session.commit()
     service = PriceCompareService()
     calls, _ = mock_shopify(monkeypatch, service, {
-        equal: node(equal, price="900.00"), first: node(first), second: node(second, "product-2"),
+        equal: node(equal, price="900.00", compare="1000.00"), first: node(first), second: node(second, "product-2"),
     })
     result = service.sync_model_prices("0110")
     assert (result["updated"], result["unchanged"], result["skipped"]) == (2, 1, 1)
