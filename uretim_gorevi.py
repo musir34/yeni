@@ -248,7 +248,19 @@ def _uretim_ozeti_hesapla() -> dict | None:
         satirlar = []
     fiyat_map = _fiyat_haritasi([s[0] for s in satirlar])
     from barcode_alias_helper import normalize_barcode
-    return _hesapla(satirlar, fiyat_map, barkod_model, model_bilgi, normalize=normalize_barcode)
+    veri = _hesapla(satirlar, fiyat_map, barkod_model, model_bilgi, normalize=normalize_barcode)
+    veri["son24"] = _son24(satirlar, fiyat_map, barkod_model, model_bilgi, normalize_barcode)
+    return veri
+
+
+def _son24(satirlar, fiyat_map: dict, barkod_model: dict, model_bilgi: dict,
+           normalize=None, simdi: datetime | None = None) -> dict:
+    """Son 24 saatte gelen üretim siparişlerinin toplam çifti ve ortalama çift fiyatı
+    (kayan pencere; aynı satırlar ve aynı hesap, yalnız tarih süzülür)."""
+    kesim = (simdi or datetime.utcnow()) - timedelta(hours=24)
+    ozet = _hesapla([s for s in satirlar if s[1] and s[1] >= kesim],
+                    fiyat_map, barkod_model, model_bilgi, normalize=normalize)
+    return {k: ozet[k] for k in ("toplam_siparis", "toplam_cift", "ort_fiyat", "ort_fiyat_str")}
 
 
 def uretim_ozeti() -> dict | None:

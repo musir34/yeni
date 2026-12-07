@@ -540,6 +540,7 @@
             <li><strong>Son Fiyat:</strong> En son siparişteki satış fiyatı. Yanındaki renkli fark ortalamaya göre artışı (yeşil) ya da düşüşü (kırmızı) gösterir.</li>
             <li><strong>Ort. Fiyat:</strong> {{ uretim.gun }} gündeki çift başı ortalama satış fiyatı.</li>
             <li><strong>Son Sipariş:</strong> Fiyatı bilinen en son siparişin tarihi.</li>
+            <li><strong>Son 24 saat:</strong> Şu andan geriye 24 saatte gelen üretim siparişlerindeki toplam çift ve çift başı ortalama satış fiyatı; birkaç dakikada bir yenilenir.</li>
             <li>Fiyatlar Trendyol satır fiyatıdır; site (SH-) ve değişim (DG-) siparişleri sayıma girer, fiyata girmez. Soluk satır = {{ uretim.gun }} günde hiç sipariş yok.</li>
           </ul>
         </div>
@@ -557,6 +558,18 @@
           </div>
         </div>
         {% endfor %}
+        {% if uretim.son24 %}
+        {% for deger, etiket in [
+          (uretim.son24.toplam_cift, 'son 24 saat · çift (' ~ uretim.son24.toplam_siparis ~ ' sipariş)'),
+          ((uretim.son24.ort_fiyat_str ~ ' ₺') if uretim.son24.ort_fiyat is not none else '—', 'son 24 saat · ortalama çift fiyatı')] %}
+        <div class="col-6">
+          <div class="uretim-ozet__kutu">
+            <div class="uretim-ozet__deger">{{ deger }}</div>
+            <div class="uretim-ozet__etiket">{{ etiket }}</div>
+          </div>
+        </div>
+        {% endfor %}
+        {% endif %}
       </div>
       <div class="input-group input-group-sm mb-3">
         <span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span>
