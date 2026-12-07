@@ -450,6 +450,41 @@ def test_desi_cift_sayisina_gore(ctx):
     assert k1.parca_adet == 1 and ctx.siparisler[-1].parcalar[0].desi == 2
 
 
+def test_desi_guncelle_barkodsuz_yeniden_acar(ctx):
+    k = servis.gonderi_ac("shopify", "77100", "#1600", "SH1600", _alici())          # 2 desiyle açıldı
+    assert servis.desi_guncelle(k, 7) is True
+    assert ctx.iptaller == ["SH1600"] and ctx.iptal_gonderiler == []               # eski sipariş iptal
+    assert k.desi == 7 and k.durum == "siparis_acildi" and ctx.siparisler[-1].parcalar[0].desi == 7
+    servis.barkod_iste("shopify", "77100")
+    assert ctx.barkodlar[-1].parcalar[0].desi == 7                                  # etiket de 7
+
+
+def test_desi_guncelle_barkodluysa_eski_etiket_gecersiz(ctx):
+    k = _ac_ve_barkodla("degisim", "uuid-d1", "5550000001", "DG5550000001")
+    eski_takip = k.shipment_id
+    assert servis.desi_guncelle(k, 4) is True
+    assert ctx.iptal_gonderiler == [("DG5550000001", eski_takip)] and ctx.iptaller == ["DG5550000001"]
+    assert k.zpl is None and k.shipment_id is None and k.barkod_istendi is True     # yeni barkod takip işinde
+    assert k.durum == "siparis_acildi" and ctx.siparisler[-1].parcalar[0].desi == 4
+
+
+def test_desi_guncelle_kurye_aldiysa_ve_iptal_reddinde_degismez(ctx):
+    k = _ac_ve_barkodla("manuel", "SP33", "SP33", "MN33")
+    ctx.iptal_gonderi = lambda *a: (_ for _ in ()).throw(MngHata("şube kabul etti", kod="20001", http=500))
+    assert servis.desi_guncelle(k, 9) is False
+    assert k.desi is None and k.durum == "hazirlandi" and k.shipment_id and "iptal edilemedi" in k.hata
+    k.durum = "kargoda"; db.session.commit()
+    assert servis.desi_guncelle(k, 9) is False and k.desi is None
+
+
+def test_desi_oku_sinirlar():
+    from mng_kargo.govde import desi_oku
+    assert desi_oku("") is None and desi_oku(None) is None and desi_oku(" 6 ") == 6
+    for kotu in ("0", "-3", "abc", "2.5", "151"):
+        with pytest.raises(ValueError):
+            desi_oku(kotu)
+
+
 def test_shopify_urun_adedi():
     from mng_kargo.shopify_tarama import urun_adedi
     assert urun_adedi({"line_items": [{"quantity": 2, "currentQuantity": 2}, {"quantity": 1, "currentQuantity": 0}]}) == 2

@@ -189,7 +189,7 @@ def _istek_kur(kayit: KargoGonderi, icerik: str = "Ayakkabi", aciklama: str = ""
     except Exception:
         logger.warning("[MNG] il/ilçe çözümleme atlandı (%s)", kayit.referans, exc_info=True)
     return GonderiIstegi(
-        referans=kayit.referans, alici=alici, parcalar=(parca_adetle(kayit.parca_adet or 1),),
+        referans=kayit.referans, alici=alici, parcalar=(parca_adetle(kayit.parca_adet or 1, kayit.desi),),
         kapida_odeme_tutari=float(kayit.kapida_odeme_tutari) if kayit.kapida_odeme_tutari else None,
         icerik=icerik, aciklama=aciklama or f"Gullu Shoes {kayit.kaynak_ad or kayit.referans}",
     )
@@ -398,6 +398,41 @@ def tutar_guncelle(kayit: KargoGonderi, kapida_odeme_tutari, adet: int | None = 
     kayit.deneme = 0
     acildi = _api_ile_ac(kayit)
     logger.info("[MNG] %s: kapıda ödeme %s → %s TL (%s)", kayit.referans, eski, kayit.kapida_odeme_tutari,
+                "yeniden açıldı" + (", eski etiket geçersiz" if barkodlu else "") if acildi else "yeniden açılamadı, takip işi deneyecek")
+    if commit:
+        db.session.commit()
+    return True
+
+
+def desi_guncelle(kayit: KargoGonderi, desi: int, commit: bool = True) -> bool:
+    """Elle desi girildi: MNG'deki kayıt ile etiket aynı desiyi taşısın diye (MNG'de desi güncelleme servisi
+    yok) kurye almadıysa kayıt iptal edilip aynı referansla yeni desiyle yeniden açılır. Barkod kesilmişse
+    gönderi de iptal edilir → ESKİ ETİKET GEÇERSİZ; yeni barkodu takip işi alır, etiket yeniden basılır.
+    MNG iptali reddederse (şube kabul etmiş) kayıt eski desiyle kalır, neden 'hata'ya yazılır."""
+    if kayit.durum not in (DURUM_BEKLIYOR, DURUM_HATA, SIPARIS_ACILDI, HAZIRLANDI):
+        return False
+    eski = parca_adetle(kayit.parca_adet or 1, kayit.desi).desi
+    barkodlu = bool(kayit.shipment_id or kayit.barkod)
+    if kayit.durum != DURUM_BEKLIYOR:
+        try:
+            if kayit.shipment_id:
+                client().iptal_gonderi(kayit.referans, kayit.shipment_id)
+            client().iptal(kayit.referans)
+        except MngHata as exc:
+            if barkodlu:
+                kayit.hata = f"Desi {eski} → {desi} olmalı ama MNG gönderisi iptal edilemedi: {exc}"[:2000]
+                logger.warning("[MNG] %s: desi güncellemesi için iptal başarısız: %s", kayit.referans, exc)
+                if commit:
+                    db.session.commit()
+                return False
+            logger.info("[MNG] %s: iptal edilecek açık sipariş yok (%s)", kayit.referans, str(exc)[:120])
+    kayit.desi = int(desi)
+    if barkodlu:
+        kayit.shipment_id = kayit.fatura_id = kayit.barkod = kayit.zpl = kayit.takip_url = None
+        kayit.barkod_istendi = True
+    kayit.deneme = 0
+    acildi = _api_ile_ac(kayit)
+    logger.info("[MNG] %s: desi %s → %s (%s)", kayit.referans, eski, kayit.desi,
                 "yeniden açıldı" + (", eski etiket geçersiz" if barkodlu else "") if acildi else "yeniden açılamadı, takip işi deneyecek")
     if commit:
         db.session.commit()

@@ -842,6 +842,7 @@ class KargoGonderi(db.Model):
     kaynak_durum = db.Column(db.String(30))                              # kaynağa başarıyla yazılan son statü (yeniden deneme için)
     barkod_istendi = db.Column(db.Boolean, default=False, nullable=False)  # işleme alındı / etiket basıldı → barkod (ve MNG 'hazırlandı' SMS'i)
     parca_adet = db.Column(db.Integer, default=1, nullable=False)       # paketteki ürün (çift) sayısı → desi = 2 × adet, kg = adet
+    desi = db.Column(db.Integer)                                         # elle girilen desi; boşsa parca_adet'ten hesaplanır
     mng_durum_kodu = db.Column(db.Integer)
     mng_durum_metni = db.Column(db.String(80))
     takip_url = db.Column(db.String(255))

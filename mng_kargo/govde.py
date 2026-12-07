@@ -62,10 +62,27 @@ class Parca:
     kg: int = VARSAYILAN_KG
 
 
-def parca_adetle(adet: int) -> Parca:
-    """Tek paket, içindeki çift sayısına göre beyan: desi = birim × adet, kg = birim × adet."""
+DESI_AZAMI = 150            # elle giriş üst sınırı (yanlış tuşlamaya karşı)
+
+
+def desi_oku(deger) -> int | None:
+    """Formdan gelen elle desi: boş → None (otomatik hesap), 1..DESI_AZAMI tam sayı; değilse ValueError."""
+    if deger is None or str(deger).strip() == "":
+        return None
+    try:
+        desi = int(str(deger).strip())
+    except ValueError:
+        raise ValueError(f"Desi tam sayı olmalı: {deger!r}") from None
+    if not 1 <= desi <= DESI_AZAMI:
+        raise ValueError(f"Desi 1 ile {DESI_AZAMI} arasında olmalı: {desi}")
+    return desi
+
+
+def parca_adetle(adet: int, desi: int | None = None) -> Parca:
+    """Tek paket, içindeki çift sayısına göre beyan: desi = birim × adet, kg = birim × adet.
+    desi verilmişse (elle girilen) hesap yerine o beyan edilir."""
     adet = max(1, int(adet or 1))
-    return Parca(desi=VARSAYILAN_DESI * adet, kg=VARSAYILAN_KG * adet)
+    return Parca(desi=int(desi) if desi else VARSAYILAN_DESI * adet, kg=VARSAYILAN_KG * adet)
 
 
 @dataclass(frozen=True)

@@ -18,9 +18,10 @@ from user_logs import log_user_action
 
 from .durum import ETIKETLER, HAZIRLANDI, SIPARIS_ACILDI
 from .etiket import png_kirp, zpl_png
+from .govde import desi_oku, parca_adetle
 from .zpl_svg import zpl_to_svg
 from .servis import (
-    DURUM_BEKLIYOR, DURUM_HATA, barkod_al, gonderi_haritasi, kaydi_sorgula, kayit_iptal, yeniden_ac,
+    DURUM_BEKLIYOR, DURUM_HATA, barkod_al, desi_guncelle, gonderi_haritasi, kaydi_sorgula, kayit_iptal, yeniden_ac,
     otomatik_acik,
 )
 
@@ -93,6 +94,7 @@ def liste():
     return render_template(
         "kargo_gonderi.html", kayitlar=kayitlar, sayac=sayac, rozet=rozet, etiket=etiket, kaynak_ad=KAYNAK_AD,
         filtre={"kaynak": kaynak, "durum": durum, "q": aranan}, otomatik=otomatik_acik(), ilceler=ilceler,
+        gecerli_desi=lambda k: parca_adetle(k.parca_adet or 1, k.desi).desi,   # MNG'ye beyan edilen desi
     )
 
 
@@ -168,6 +170,32 @@ def yeniden_dene(gonderi_id):
                                "sayfa": "Kargo Gönderileri", "referans": kayit.referans})
     flash(f"{kayit.referans}: " + (f"açıldı, takip {kayit.shipment_id}" if basarili else f"hata: {kayit.hata}"),
           "success" if basarili else "danger")
+    return redirect(url_for("kargo_gonderi.liste"))
+
+
+@kargo_gonderi_bp.route("/kargo-gonderi/<int:gonderi_id>/desi", methods=["POST"])
+@login_required
+@roles_required("admin", "manager")
+def desi_degistir(gonderi_id):
+    """Elle desi: MNG kaydı yeni desiyle yeniden açılır (barkod kesilmişse eski etiket geçersiz olur)."""
+    kayit = _kayit(gonderi_id)
+    try:
+        desi = desi_oku(request.form.get("desi"))
+    except ValueError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("kargo_gonderi.liste"))
+    if desi is None:
+        flash("Desi girin.", "warning")
+        return redirect(url_for("kargo_gonderi.liste"))
+    barkodlu = bool(kayit.shipment_id or kayit.barkod)
+    basarili = desi_guncelle(kayit, desi)
+    log_user_action("UPDATE", {"işlem_açıklaması": f"MNG gönderi desisi {desi} yapıldı — {kayit.referans} ({'tamam' if basarili else 'olmadı'})",
+                               "sayfa": "Kargo Gönderileri", "referans": kayit.referans})
+    if basarili:
+        flash(f"{kayit.referans}: desi {desi} olarak kaydedildi."
+              + (" Eski etiket geçersiz; yeni etiketi yazdırın." if barkodlu else ""), "success")
+    else:
+        flash(f"{kayit.referans}: desi değiştirilemedi ({kayit.hata or 'kurye aldıktan sonra değiştirilemez'}).", "danger")
     return redirect(url_for("kargo_gonderi.liste"))
 
 

@@ -31,9 +31,26 @@
   <a href="{{ url_for('home.home') }}" class="btn btn-outline-secondary btn-sm me-3"><i class="fas fa-home"></i> Anasayfa</a>
   <h3 class="mb-0">🚚 Kargo Gönderileri (MNG)</h3>
   <span class="text-muted ms-3">Değişim · manuel sipariş · site siparişi için otomatik açılan gönderiler</span>
+  <button type="button" class="btn btn-warning btn-sm fw-bold ms-2" data-bs-toggle="collapse"
+          data-bs-target="#sayfaYardim" aria-expanded="false" aria-controls="sayfaYardim"
+          title="Bu sayfa ne işe yarar?">!</button>
   {% if not otomatik %}
     <span class="badge bg-danger ms-auto">Otomatik gönderi KAPALI (MNG_OTOMATIK_GONDERI=1 ile açılır)</span>
   {% endif %}
+</div>
+<div class="collapse mb-3" id="sayfaYardim">
+  <div class="alert alert-warning mb-0">
+    <strong>Bu sayfa ne işe yarar?</strong>
+    Değişim, elle girilen sipariş ve site siparişleri için kargoya otomatik açılan gönderiler burada görünür:
+    takip numarası, kargonun durumu, kapıda ödeme ve varsa hata.
+    <ol class="mb-0 mt-2">
+      <li><strong>Desi:</strong> Kutudaki sayı kargoya bildirilen desidir; ürün sayısına göre kendiliğinden hesaplanır (çift başına 2). Farklıysa doğru sayıyı yazıp yanındaki onay düğmesine basın.</li>
+      <li>Desiyi mümkünse <strong>etiketi yazdırmadan önce</strong> girin. Etiket alındıktan sonra değiştirirseniz eski etiket geçersiz olur, yenisini yazdırmanız gerekir.</li>
+      <li>Kurye paketi aldıktan sonra desi değiştirilemez.</li>
+      <li>Hata yazan satırda il, ilçe ya da adresi düzeltip mavi düğmeyle yeniden deneyin.</li>
+      <li>Yazıcı düğmesi kargo etiketini basar, kırmızı çarpı gönderiyi iptal eder.</li>
+    </ol>
+  </div>
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -99,7 +116,7 @@
       <thead class="table-light">
         <tr>
           <th>Kaynak</th><th>Sipariş</th><th>Alıcı</th><th>İl / İlçe</th><th>Referans</th><th>Takip No</th>
-          <th>Durum</th><th>Kapıda Ödeme</th><th>Son Sorgu</th><th>Hata</th><th class="text-end">İşlem</th>
+          <th>Durum</th><th>Kapıda Ödeme</th><th>Desi</th><th>Son Sorgu</th><th>Hata</th><th class="text-end">İşlem</th>
         </tr>
       </thead>
       <tbody>
@@ -126,6 +143,16 @@
               {{ k.kapida_odeme_tutari }} TL
               {% if k.tahsil_edildi %}<span class="badge bg-success">tahsil</span>{% else %}<span class="badge bg-warning text-dark">bekliyor</span>{% endif %}
             {% else %}-{% endif %}
+          </td>
+          <td data-label="Desi">
+            {% if k.durum in ('bekliyor', 'hata', 'siparis_acildi', 'hazirlandi') %}
+              <form method="post" action="{{ url_for('kargo_gonderi.desi_degistir', gonderi_id=k.id) }}" class="d-inline-flex gap-1 align-items-center"
+                    {% if k.shipment_id or k.barkod %}onsubmit="return confirm('Bu gönderinin etiketi zaten alınmış. Desi değişirse eski etiket geçersiz olur, yenisini yazdırmanız gerekir. Devam edilsin mi?');"{% endif %}>
+                <input type="number" name="desi" value="{{ gecerli_desi(k) }}" min="1" max="150" step="1" required inputmode="numeric"
+                       class="form-control form-control-sm" style="width:4.5rem" aria-label="Desi" title="Kargoya bildirilen desi{{ '' if k.desi else ' (otomatik: çift başına 2)' }}">
+                <button class="btn btn-sm btn-outline-primary" type="submit" title="Desiyi kaydet"><i class="fas fa-check"></i></button>
+              </form>
+            {% else %}{{ gecerli_desi(k) }}{% endif %}
           </td>
           <td data-label="Son Sorgu" class="kg-mini{% if not k.son_sorgu_at %} kg-m-gizle{% endif %}">{{ k.son_sorgu_at | ist('%d.%m %H:%M') if k.son_sorgu_at else '-' }}</td>
           <td data-label="Hata" class="kg-hata text-danger{% if not k.hata %} kg-m-gizle{% endif %}">{{ k.hata or '' }}</td>
@@ -159,7 +186,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="11" class="text-center text-muted py-4">Kayıt yok.</td></tr>
+        <tr><td colspan="12"class="text-center text-muted py-4">Kayıt yok.</td></tr>
         {% endfor %}
       </tbody>
     </table>

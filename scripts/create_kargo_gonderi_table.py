@@ -67,6 +67,9 @@ def main():
             "ALTER TABLE kargo_gonderi ADD COLUMN IF NOT EXISTS barkod_istendi BOOLEAN NOT NULL DEFAULT FALSE"))
         db.session.execute(text(
             "ALTER TABLE kargo_gonderi ADD COLUMN IF NOT EXISTS parca_adet INTEGER NOT NULL DEFAULT 1"))
+        # 2026-12-07: elle girilen desi (boşsa parca_adet'ten hesaplanır)
+        db.session.execute(text(
+            "ALTER TABLE kargo_gonderi ADD COLUMN IF NOT EXISTS desi INTEGER"))
         db.session.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_kargo_gonderi_kaynak ON kargo_gonderi (kaynak)"))
         db.session.execute(text(
